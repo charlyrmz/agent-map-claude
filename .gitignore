@@ -1,0 +1,5 @@
+# tipos y tsconfig que escribe Claude Code al cargar el mod
+mapa-agentes/.claude-plugin/types/
+mapa-agentes/tsconfig.json
+# video de referencia (contenido de terceros)
+*.mp4

@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validar-y-probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # versión fija de Claude Code: la API de mods cambia entre versiones
+      CLAUDE_CODE_VERSION: "2.1.330"
+      DISABLE_AUTOUPDATER: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Claude Code ${{ env.CLAUDE_CODE_VERSION }}
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Versión instalada
+        run: claude --version
+
+      - name: Validar marketplace, manifiesto y módulo
+        run: claude plugin validate .
+
+      - name: Pruebas del mod
+        run: claude plugin test mapa-agentes

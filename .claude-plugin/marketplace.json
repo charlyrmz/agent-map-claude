@@ -1,0 +1,14 @@
+{
+  "name": "agent-map-claude",
+  "description": "Mods de Claude Code de charlyrmz: el mapa de agentes en vivo",
+  "owner": {
+    "name": "charlyrmz"
+  },
+  "plugins": [
+    {
+      "name": "mapa-agentes",
+      "source": "./mapa-agentes",
+      "description": "Panel lateral que dibuja en vivo cómo trabaja Claude Code: orquestador, herramientas, advisor y subagentes"
+    }
+  ]
+}

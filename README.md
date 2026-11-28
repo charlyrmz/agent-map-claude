@@ -1,0 +1,206 @@
+# Mapa de agentes para Claude Code
+
+Mod de Claude Code que añade un panel lateral con el trabajo agéntico **en vivo**: qué
+hace el orquestador, qué herramientas usa, qué subagentes lanza, con qué modelo corre
+cada uno, cuándo entregan y qué queda en el registro de la sesión. Existe para que la
+orquestación deje de ser una caja negra: al delegar trabajo en subagentes se ve, sin
+leer la transcripción, quién trabaja, en qué y si el reparto de modelos es el correcto.
+Además aplica **reglas de modelo** al lanzar cada subagente: Opus planifica y revisa,
+Sonnet programa y Haiku explora.
+
+**Stack:** TypeScript · API de mods (function hooks) de Claude Code 2.1.330 · SVG con
+animación SMIL · `claude plugin test` · GitHub Actions
+
+## Resultado visual
+
+![Mapa de agentes durante una prueba con cuatro subagentes](docs/mapa_agentes.gif)
+
+El mapa durante una prueba con tres `Explore` y un `general-purpose` en segundo plano:
+el orquestador piensa, las tarjetas muestran el modelo que asignó la regla y el
+cangrejo de cada tarjeta se mueve mientras su agente trabaja.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    M[Motor de Claude Code] -- eventos --> H[hooks<br/>register.tsx]
+    H -- agent.spawn --> R[reglas.ts<br/>elige el modelo]
+    R -- modelo --> M
+    H -- update --> S[(estado de la sesión<br/>9 átomos)]
+    S -- read --> U[ui.render del panel]
+    U -- escritorio --> V[mapa-svg.ts<br/>SVG animado]
+    U -- terminal --> T[versión de texto]
+```
+
+El motor avisa de cada cosa que pasa (un turno, una herramienta, un subagente que
+arranca o entrega). Los hooks solo anotan esos hechos en el estado de la sesión, y el
+panel se vuelve a dibujar cada vez que cambia un valor que leyó.
+
+```
+.
+├── .claude-plugin/marketplace.json  # hace del repo un marketplace: /plugin install
+├── .github/workflows/ci.yml         # valida el mod y corre sus pruebas en cada push
+├── docs/mapa_agentes.gif            # animación del panel en una sesión real
+└── mapa-agentes/                    # el mod
+    ├── .claude-plugin/plugin.json   # manifiesto: nombre, versión, contrato de tipos
+    ├── hooks/
+    │   ├── hooks.json               # declara el módulo de hooks
+    │   ├── register.tsx             # hooks de eventos, reglas al lanzar y dibujo del panel
+    │   ├── reglas.ts                # tipo de agente → familia de modelo; nombres cortos
+    │   ├── mapa-svg.ts              # construye el mapa SVG y el cangrejo en pixel art
+    │   └── mapa.test.tsx            # pruebas con el motor real (claude plugin test)
+    └── types/index.d.ts             # contrato del estado: los 9 valores del panel
+```
+
+## Fuente de datos
+
+No hay archivos ni API externa: los datos son los **eventos del motor** de Claude Code,
+recibidos por hooks que observan sin alterar nada (salvo el modelo en `agent.spawn`).
+
+| Evento | Cuándo ocurre | Qué alimenta en el mapa |
+|---|---|---|
+| `session.start` | al abrir la sesión | modelo, carpeta del proyecto, contexto inicial |
+| `turn.start` / `turn.complete` | inicio y fin de cada turno | estado del orquestador (pensando / en espera), turnos |
+| `turn.step` | cada petición al modelo | modelo y esfuerzo reales; consultas al advisor (`serverToolUses`) |
+| `tool.call` | cada herramienta | conteo por herramienta del orquestador; última herramienta de cada subagente |
+| `agent.offer` | el motor lista un tipo de agente | agentes disponibles y su origen (`built-in`, `plugin`, `userSettings`) |
+| `agent.spawn` | un subagente va a arrancar | aplica la regla de modelo; tarjeta nueva e invocaciones |
+| `agent.report` | un subagente entrega | estado final, duración, "de vuelta al orquestador" |
+| `session.measure` | cuando una cifra de uso cambia | porcentaje de contexto usado |
+| `$.session.usage()` (consulta, no evento) | al iniciar y tras cada turno | porcentaje de contexto, como respaldo |
+
+El estado (`types/index.d.ts`) vive en `$.state`, que es **por sesión**: cada proyecto
+ve solo su propia actividad.
+
+## Decisiones de diseño
+
+### Las reglas de modelo las aplica el mod, no una instrucción en el prompt
+
+Una instrucción del tipo "usa Haiku para explorar" depende de que el modelo la recuerde
+en cada llamada. El hook `agent.spawn` corre **antes** de que arranque el subagente y
+puede cambiar su modelo, así que la regla se cumple siempre y queda registrada. No se
+aplica a forks, teammates, workflows ni reanudaciones, cuyo modelo el motor no deja cambiar:
+
+| Tipo de agente | Familia | Ejemplos |
+|---|---|---|
+| Planificar, analizar, revisar | Opus | `Plan`, `architect`, `reviewer`, `*-reviewer` |
+| Leer y explorar | Haiku | `Explore`, `explorer`, `web-fetch`, `claude-code-guide` |
+| Todo lo demás (programar) | Sonnet | `general-purpose`, `implementer`, `*-build-resolver` |
+
+La regla se aplica a los agentes **integrados** y a los **propios** (`~/.claude/agents`,
+`.claude/agents`). Los agentes de **plugins de terceros** conservan el modelo con que los
+definió su autor (la tarjeta los marca como `◆ definido`): instalar el mod no debe cambiar
+en silencio cómo corren los agentes de otros. Si se pide un modelo explícito al lanzar un
+agente, **se respeta** y la tarjeta lo marca como `✎ pedido`.
+
+Prueba real con el motor (`mapa.test.tsx`): al lanzar `Explore` y `Plan` sin modelo,
+`general-purpose` pidiendo Haiku y `ecc:code-reviewer` (de un plugin) sin modelo, el motor
+recibió `['haiku', 'opus', 'haiku', undefined]`: el último queda en manos de su definición.
+
+### SVG en escritorio, texto en la terminal
+
+Cada superficie de Claude Code dibuja elementos distintos: la app de escritorio admite
+`Svg` (con animación SMIL cuando se dibuja como `isInteractive`), la terminal no. El
+panel pregunta a la tabla de elementos de la superficie y elige: en escritorio, el mapa
+con conexiones animadas y el cangrejo con tres poses (parpadea en espera, mueve patas y
+pinzas al trabajar, salta al entregar); en la terminal, las mismas secciones en texto.
+El mapa usa `<symbol>` para no repetir el pixel art. Medido en una sesión real (64 tipos
+de agente listados, 6 herramientas, sin tarjetas), pesó 19 517 bytes; crece con cada
+tarjeta, invocación o tipo mostrado, pero queda muy por debajo del límite de 131 072
+caracteres del elemento, y una prueba lo comprueba.
+
+### Un observador nunca debe romper la sesión
+
+Los hooks de `tool.call`, `agent.spawn` y `agent.report` pueden bloquear lo que observan
+si fallan. Toda la contabilidad pasa por `seguro()`, que atrapa cualquier error (y la
+apertura del panel lleva su propio `.catch`): en el
+peor caso el panel queda desactualizado, pero la herramienta o el subagente siguen su
+curso. El único cambio que hace el mod es el modelo en `agent.spawn`.
+
+### El estado se versiona con `shape`
+
+Una recarga en caliente conserva `$.state`, pero el código nuevo puede esperar otra forma
+de datos. Cada átomo lleva una etiqueta (`agentes-2`, `adv-2`, …): al cambiar la forma se
+sube la etiqueta y el valor viejo se descarta en lugar de romper el dibujo.
+
+### Requiere Claude Code 2.1.330 o posterior
+
+`agent.report`, el evento con el que se sabe que un subagente entregó, no existe en
+versiones anteriores: el validador de la 2.1.325 rechaza el módulo con `"agent.report"
+is not an event`. Por eso el CI fija la versión 2.1.330.
+
+### El contexto se lee de dos fuentes
+
+`session.measure` solo llega cuando una cifra cambia y, en las pruebas iniciales, el
+porcentaje quedaba vacío. El mod también lo lee con `$.session.usage()` al iniciar y al
+terminar cada turno, las mismas cifras de la línea de estado.
+
+## Cómo correrlo
+
+**Requisitos:** Claude Code 2.1.330 o posterior. El mapa SVG se ve en la app de
+escritorio; en la terminal se ve la versión de texto.
+
+**Instalarlo** desde una sesión de Claude Code en una terminal:
+
+```
+/plugin install mapa-agentes --marketplace charlyrmz/agent-map-claude
+```
+
+Responde `y` para agregar el marketplace y elige el alcance de usuario. Desde una shell:
+
+```
+claude plugin install mapa-agentes --marketplace charlyrmz/agent-map-claude
+```
+
+En la app de escritorio: **+** junto al cuadro del prompt → **Plugins** → **Add
+marketplace** con `charlyrmz/agent-map-claude` → **Add plugin**.
+
+El panel se abre solo al iniciar la sesión; `/mapa-agentes` lo vuelve a abrir.
+
+**Desarrollarlo** cargando el mod directo desde tu copia del repo: agrega al bloque `env`
+de `~/.claude/settings.json`
+
+```json
+"CLAUDE_CODE_PLUGIN_DIRS": "C:\\ruta\\al\\repo\\mapa-agentes",
+"CLAUDE_CODE_PLUGIN_DIR_WATCH": "1"
+```
+
+Cada archivo que guardes se recarga solo en las sesiones abiertas.
+
+**Pruebas:**
+
+```
+claude plugin validate .
+claude plugin test mapa-agentes
+```
+
+## Integración continua
+
+`.github/workflows/ci.yml` corre en cada push a `main` y en cada pull request: instala
+Claude Code 2.1.330 en un runner de Ubuntu, valida el marketplace, el manifiesto y el
+módulo (`claude plugin validate .`) y corre las pruebas con el motor real (`claude plugin
+test mapa-agentes`). No usa secretos.
+
+## Próximos pasos
+
+- Guardar los totales por proyecto en `$.store` para ver el historial entre sesiones.
+- Tiempo transcurrido en vivo en las tarjetas con `$.clock.every`.
+- Reglas de modelo configurables desde el menú de ajustes (`userConfig`).
+- Probar la sección del advisor con un advisor configurado.
+
+## Cómo se construyó
+
+El mod se construyó en una sesión con Claude Code (Opus 5.5) a partir de un video de
+referencia de un panel parecido. Mi rol: definir qué debía mostrar, decidir las reglas
+de reparto de modelos (Opus planifica, Sonnet programa, Haiku explora), elegir el nivel
+de animación y validar cada versión en mi panel con subagentes reales. Claude leyó la
+API de mods, escribió el código y las pruebas, y revisó el mapa dibujado en un navegador.
+
+Hallazgos principales:
+
+- El validador de la terminal (2.1.325) y la app (2.1.330) eran versiones distintas: la
+  vieja no conocía `agent.report`. Validar con el binario de la app resolvió el falso error.
+- Una variable llamada `h` tapaba la función global con la que se compila JSX y rompía el
+  dibujo; la prueba con el motor real lo detectó antes de verlo en la app.
+- Los nombres de herramientas MCP (`mcp__servidor__herramienta`) desbordaban las barras;
+  ahora se muestra solo la herramienta.

@@ -1,0 +1,10 @@
+{
+  "name": "mapa-agentes",
+  "version": "0.1.0",
+  "description": "Panel lateral que dibuja en vivo cómo trabaja Claude Code: orquestador, herramientas, advisor y subagentes",
+  "author": { "name": "charlyrmz" },
+  "license": "MIT",
+  "repository": "https://github.com/charlyrmz/agent-map-claude",
+  "homepage": "https://github.com/charlyrmz/agent-map-claude",
+  "types": "./types/index.d.ts"
+}

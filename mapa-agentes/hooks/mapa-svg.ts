@@ -1,0 +1,402 @@
+import type { Advisor, Agente, Entrada, Entrega, Familia, Orquestador, TipoAgente } from '../types'
+import { familiaDeModelo, familiaDeRegla, modeloCorto } from './reglas'
+
+export type DatosMapa = {
+  o: Orquestador
+  herrs: Record<string, number>
+  ts: TipoAgente[]
+  inv: Record<string, number>
+  ags: Agente[]
+  adv: Advisor
+  reg: Entrada[]
+  ent: Entrega
+  todos: boolean
+  ahora: number
+}
+
+export const GENERICOS = ['Explore', 'Plan', 'general-purpose', 'claude-code-guide', 'web-fetch', 'statusline-setup', 'claude']
+
+export const COLOR = {
+  fondo: '#0c0e13',
+  caja: '#12151c',
+  borde: '#2a2f3a',
+  texto: '#d7dae0',
+  dim: '#7c8291',
+  opus: '#ff7a45',
+  sonnet: '#2dd4bf',
+  haiku: '#60a5fa',
+  herr: '#4ade80',
+  adv: '#c084fc',
+  ok: '#4ade80',
+  err: '#f87171',
+  amarillo: '#facc15',
+}
+
+export const colorFamilia = (f: Familia) =>
+  f === 'opus' ? COLOR.opus : f === 'sonnet' ? COLOR.sonnet : f === 'haiku' ? COLOR.haiku : COLOR.dim
+
+const W = 680
+const FONT = "ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', monospace"
+
+const esc = (s: string) =>
+  s
+    // caracteres de control que XML 1.0 no admite: romperían el SVG
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** recorta un texto para que quepa en `px` con letra monoespaciada de tamaño `fs` */
+const cabe = (s: string, px: number, fs = 11) => {
+  const n = Math.max(1, Math.floor(px / (fs * 0.6)))
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s
+}
+
+const hora = (t: number) => {
+  const d = new Date(t)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+const grupoDe = (nombre: string, source: string) => {
+  const i = nombre.indexOf(':')
+  if (i > 0) return nombre.slice(0, i)
+  if (GENERICOS.includes(nombre)) return 'genéricos'
+  if (esPropio(source)) return 'tus agentes'
+  return source && source !== 'built-in' ? source : 'genéricos'
+}
+
+/** agentes definidos por la persona (~/.claude/agents o .claude/agents del proyecto) */
+export const esPropio = (source: string) => /user|project|local/i.test(source)
+
+/** los que siempre se muestran: genéricos y propios ofrecidos, más los invocados */
+export const favoritos = (ts: TipoAgente[], invocados: string[]) => [
+  ...new Set([
+    ...ts.filter(t => esPropio(t.source)).map(t => t.name),
+    ...GENERICOS.filter(g => ts.some(t => t.name === g) || invocados.includes(g)),
+    ...invocados,
+  ]),
+]
+
+const txt = (x: number, y: number, s: string, o: { c?: string; fs?: number; b?: boolean; a?: 'start' | 'middle' | 'end'; op?: number } = {}) =>
+  `<text x="${x}" y="${y}" fill="${o.c ?? COLOR.texto}" font-size="${o.fs ?? 11}"${o.b ? ' font-weight="700"' : ''}${o.a && o.a !== 'start' ? ` text-anchor="${o.a}"` : ''}${o.op !== undefined ? ` opacity="${o.op}"` : ''}>${esc(s)}</text>`
+
+const caja = (x: number, y: number, w: number, h: number, c: string, o: { glow?: boolean; dash?: boolean } = {}) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${COLOR.caja}" stroke="${c}" stroke-width="${o.glow ? 1.6 : 1.2}"${o.dash ? ' stroke-dasharray="4 3"' : ''}${o.glow ? ' filter="url(#glow)"' : ''}/>`
+
+/** línea punteada; si está activa, los puntos avanzan */
+const enlace = (x1: number, y1: number, x2: number, y2: number, c: string, activo: boolean, flecha = true) =>
+  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="1.4" stroke-dasharray="2 4"${flecha ? ' marker-end="url(#flecha)"' : ''} opacity="${activo ? 1 : 0.55}">${activo ? '<animate attributeName="stroke-dashoffset" from="12" to="0" dur="0.8s" repeatCount="indefinite"/>' : ''}</line>`
+
+// ---------------------------------------------------------------- cangrejo
+// Pixel art de 12×9 celdas. `cq` quieto (parpadea), `ct` trabajando (patas y
+// pinzas en movimiento), `cp` plano (sin animación; se envuelve para saltar).
+const celdas = (filas: string[], dy = 0) => {
+  const out: string[] = []
+  filas.forEach((fila, y) => {
+    for (let x = 0; x < fila.length; x++) if (fila[x] === '#') out.push(`<rect x="${x}" y="${y + dy}" width="1.02" height="1.02"/>`)
+  })
+  return out.join('')
+}
+const PINZAS = ['##........##', '###......###']
+const CUERPO = ['..########..', '.##########.', '.##########.', '..########..']
+const OJOS = '<g fill="#14161c"><rect x="4" y="3" width="1" height="1.02"/><rect x="7" y="3" width="1" height="1.02"/></g>'
+const PATAS_A = ['..#....#....', '.#....#.....']
+const PATAS_B = ['....#....#..', '.....#....#.']
+
+const simbolos = () => `
+<symbol id="cq" viewBox="0 0 12 9"><g fill="currentColor">${celdas(PINZAS)}${celdas(CUERPO, 2)}${celdas(PATAS_A, 6)}${celdas(PATAS_B, 6)}</g>
+  <g fill="#14161c"><rect x="4" y="3" width="1" height="1.02"/><rect x="7" y="3" width="1" height="1.02"/>
+  <animate attributeName="opacity" values="1;1;0;1" keyTimes="0;0.92;0.96;1" dur="3.2s" repeatCount="indefinite"/></g></symbol>
+<symbol id="ct" viewBox="0 0 12 9"><g fill="currentColor"><g>${celdas(PINZAS)}<animateTransform attributeName="transform" type="translate" values="0 0;0 -0.6;0 0" dur="0.5s" repeatCount="indefinite"/></g>${celdas(CUERPO, 2)}
+  <g>${celdas(PATAS_A, 6)}<animate attributeName="opacity" values="1;0;1" dur="0.36s" repeatCount="indefinite"/></g>
+  <g opacity="0">${celdas(PATAS_B, 6)}<animate attributeName="opacity" values="0;1;0" dur="0.36s" repeatCount="indefinite"/></g></g>${OJOS}</symbol>
+<symbol id="cp" viewBox="0 0 12 9"><g fill="currentColor">${celdas(PINZAS)}${celdas(CUERPO, 2)}${celdas(PATAS_A, 6)}${celdas(PATAS_B, 6)}</g>${OJOS}</symbol>`
+
+type Pose = 'quieto' | 'trabajando' | 'salta' | 'plano'
+
+const cangrejo = (x: number, y: number, ancho: number, color: string, pose: Pose) => {
+  const alto = (ancho * 9) / 12
+  const id = pose === 'quieto' ? 'cq' : pose === 'trabajando' ? 'ct' : 'cp'
+  const use = `<use href="#${id}" width="${ancho}" height="${alto}" style="color:${color}"/>`
+  if (pose !== 'salta') return `<g transform="translate(${x},${y})">${use}</g>`
+  return `<g transform="translate(${x},${y})"><g><animateTransform attributeName="transform" type="translate" values="0 0;0 -${Math.round(ancho / 4)};0 0" dur="0.45s" repeatCount="5"/>${use}</g></g>`
+}
+
+const barraEsfuerzo = (x: number, y: number, effort: string) => {
+  const nivel = ({ low: 1, medium: 2, high: 3, xhigh: 4, max: 5 } as Record<string, number>)[effort] ?? 0
+  let s = ''
+  for (let i = 0; i < 5; i++) s += `<rect x="${x + i * 7}" y="${y - 8}" width="5" height="9" fill="${i < nivel ? COLOR.amarillo : COLOR.borde}"/>`
+  return s
+}
+
+const barraProgreso = (x: number, y: number, w: number, c: string, valor: number | null) => {
+  const pista = `<rect x="${x}" y="${y}" width="${w}" height="6" fill="${COLOR.borde}"/>`
+  if (valor !== null) return `${pista}<rect x="${x}" y="${y}" width="${Math.max(2, w * Math.min(1, valor))}" height="6" fill="${c}"/>`
+  const seg = Math.round(w * 0.35)
+  return `${pista}<rect x="${x}" y="${y}" width="${seg}" height="6" fill="${c}"><animate attributeName="x" values="${x};${x + w - seg};${x}" dur="1.6s" repeatCount="indefinite"/></rect>`
+}
+
+// ---------------------------------------------------------------- mapa
+export const construirMapa = (d: DatosMapa) => {
+  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora } = d
+  const partes: string[] = []
+  const P = (s: string) => partes.push(s)
+
+  const famOrq = familiaDeModelo(o.model)
+  const cOrq = famOrq === 'otro' ? COLOR.opus : colorFamilia(famOrq)
+  const modelo = modeloCorto(o.model) || 'Claude'
+  const alias = famOrq === 'otro' ? o.model : famOrq
+  const totalInv = Object.values(inv).reduce((s, n) => s + n, 0)
+  const corriendo = ags.filter(a => a.estado === 'en ejecución')
+  const recientes = ags.filter(a => a.estado !== 'en ejecución').slice(-Math.max(0, 6 - corriendo.length)).reverse()
+  const activo = o.estado !== 'en espera'
+  const advAhora = adv.turnoConsulta !== null && adv.turnoConsulta === o.turnos && activo
+
+  // ---- encabezado y leyenda
+  P(`<text x="${W / 2}" y="22" font-size="13" font-weight="700" text-anchor="middle" fill="${COLOR.texto}">CLAUDE CODE · MAPA DE AGENTES · <tspan fill="${cOrq}">${esc(modelo.toUpperCase())} ORQUESTA</tspan> · <tspan fill="${COLOR.haiku}">${totalInv} SUBAGENTES</tspan></text>`)
+  const leyenda: [string, string][] = [
+    [COLOR.opus, 'opus · planifica'],
+    [COLOR.sonnet, 'sonnet · programa'],
+    [COLOR.haiku, 'haiku · explora'],
+    [COLOR.herr, 'herramientas'],
+    [COLOR.adv, 'advisor'],
+  ]
+  leyenda.forEach(([c, l], i) => {
+    const x = 14 + i * 133
+    P(`<rect x="${x}" y="36" width="9" height="9" fill="${c}"/>`)
+    P(txt(x + 14, 44, l, { c: COLOR.dim, fs: 10 }))
+  })
+
+  // ---- orquestador
+  const OX = 230, OY = 60, OW = 350, OH = 100
+  P(caja(OX, OY, OW, OH, cOrq, { glow: activo }))
+  P(cangrejo(OX + 14, OY + 26, 52, cOrq, o.estado === 'en espera' ? 'quieto' : 'trabajando'))
+  const tx = OX + 80
+  P(txt(tx, OY + 20, `${modelo} · ORQUESTADOR`, { c: cOrq, b: true, fs: 12 }))
+  P(txt(tx, OY + 36, '★ dirige · reparte · revisa', { c: COLOR.amarillo, fs: 10 }))
+  const ahoraTxt =
+    o.estado === 'en espera' ? 'en espera' :
+    o.estado === 'advisor' ? 'consulta al advisor…' :
+    o.estado === 'herramienta' ? `usando ${o.herramientaActual}…` : 'pensando…'
+  P(txt(tx, OY + 54, `ahora: ${cabe(ahoraTxt, OW - 130)}`, { c: activo ? COLOR.texto : COLOR.dim }))
+  P(txt(tx, OY + 70, 'esfuerzo', { c: COLOR.dim, fs: 10 }))
+  P(barraEsfuerzo(tx + 58, OY + 70, o.effort))
+  P(txt(tx + 100, OY + 70, o.effort || '—', { c: COLOR.amarillo, fs: 10 }))
+  P(txt(tx, OY + 86, `--model ${alias}`, { c: COLOR.dim, fs: 10 }))
+  if (o.contextoPct !== null) {
+    const cc = o.contextoPct > 80 ? COLOR.err : o.contextoPct > 60 ? COLOR.amarillo : COLOR.herr
+    P(txt(OX + OW - 12, OY + 86, `contexto ${o.contextoPct}%`, { c: cc, fs: 10, a: 'end' }))
+  }
+
+  // ---- advisor (izquierda)
+  const AX = 10, AY = 60, AW = 190
+  const advL: string[] = []
+  let ay = AY + 20
+  const linea = (s: string, c: string = COLOR.texto, fs = 10, b = false) => {
+    advL.push(txt(AX + 10, ay, cabe(s, AW - 20, fs), { c, fs, b }))
+    ay += fs + 5
+  }
+  linea('ADVISOR', COLOR.adv, 12, true)
+  linea(adv.consultas > 0 ? 'de guardia' : 'sin consultas aún', COLOR.adv)
+  ay += 4
+  linea('◆ antes de un plan', COLOR.texto, 10, true)
+  linea('revisa la sesión completa:', COLOR.dim)
+  linea('cada herramienta y', COLOR.dim)
+  linea('cada resultado', COLOR.dim)
+  ay += 4
+  linea(`consultas ${adv.consultas}`, COLOR.texto, 10, true)
+  linea(`última ${adv.ultima !== null ? hora(adv.ultima) : '—'}`)
+  linea(`pedida por ${adv.pedidaPor ?? '—'}`)
+  ay += 4
+  linea('callado en los turnos', COLOR.dim)
+  linea('de rutina', COLOR.dim)
+  ay += 4
+  if (advAhora) {
+    advL.push(`<rect x="${AX + 4}" y="${ay - 11}" width="${AW - 8}" height="16" fill="${COLOR.adv}" opacity="0.25"><animate attributeName="opacity" values="0.15;0.4;0.15" dur="1.2s" repeatCount="indefinite"/></rect>`)
+    linea('◆ consultado ahora', COLOR.adv, 10, true)
+    ay += 2
+  }
+  linea('nunca escribe código:', COLOR.dim)
+  linea('el orquestador aplica', COLOR.dim)
+  linea('el consejo', COLOR.dim)
+  const AH = ay - AY + 2
+  P(caja(AX, AY, AW, AH, COLOR.adv, { glow: advAhora }))
+  advL.forEach(P)
+  P(enlace(AX + AW, OY + 50, OX - 2, OY + 50, COLOR.adv, advAhora))
+
+  // ---- herramientas
+  const HX = 210, HW = 460
+  const HY = OY + OH + 24
+  P(enlace(OX + OW / 2, OY + OH, OX + OW / 2, HY - 2, cOrq, activo))
+  const totalHerr = Object.values(herrs).reduce((s, n) => s + n, 0)
+  const top = Object.entries(herrs).sort((a, b) => b[1] - a[1]).slice(0, 6)
+  const maxH = top[0]?.[1] ?? 1
+  const HH = 34 + Math.max(1, top.length) * 17 + 18
+  P(caja(HX, HY, HW, HH, COLOR.herr, { glow: o.estado === 'herramienta' }))
+  P(`<rect x="${HX + 1}" y="${HY + 1}" width="${HW - 2}" height="20" fill="${COLOR.herr}" opacity="0.12"/>`)
+  P(txt(HX + 10, HY + 15, 'HERRAMIENTAS · orquestador', { c: COLOR.herr, b: true }))
+  P(txt(HX + HW - 10, HY + 15, `llamadas ${totalHerr}`, { c: COLOR.texto, a: 'end' }))
+  if (top.length === 0) P(txt(HX + 10, HY + 40, 'aún sin llamadas', { c: COLOR.dim, fs: 10 }))
+  top.forEach(([nombre, n], i) => {
+    const y = HY + 40 + i * 17
+    P(txt(HX + 10, y, cabe(nombre, 90, 10), { fs: 10 }))
+    const bw = 230
+    P(`<rect x="${HX + 105}" y="${y - 8}" width="${bw}" height="9" fill="${COLOR.borde}"/>`)
+    P(`<rect x="${HX + 105}" y="${y - 8}" width="${Math.max(3, (bw * n) / maxH)}" height="9" fill="${i === 0 ? COLOR.opus : COLOR.herr}"/>`)
+    P(txt(HX + 360, y, `×${n}`, { fs: 10 }))
+    P(txt(HX + HW - 10, y, `${Math.round((n / Math.max(1, totalHerr)) * 100)}%`, { c: i === 0 ? COLOR.opus : COLOR.herr, fs: 10, a: 'end' }))
+  })
+  P(txt(HX + 10, HY + HH - 8, o.herramientaActual ? `en curso · ${o.herramientaActual}` : 'en curso · —', { c: o.herramientaActual ? COLOR.amarillo : COLOR.dim, fs: 10 }))
+
+  // ---- agentes disponibles
+  const DX = HX, DW = HW
+  const DY = HY + HH + 24
+  P(enlace(DX + DW / 2, HY + HH, DX + DW / 2, DY - 2, COLOR.haiku, corriendo.length > 0))
+  const invocados = Object.keys(inv)
+  const nombres = todos
+    ? ts.map(t => t.name)
+    : favoritos(ts, invocados)
+  const grupos = new Map<string, string[]>()
+  for (const n of nombres) {
+    const t = ts.find(x => x.name === n)
+    const g = grupoDe(n, t?.source ?? '')
+    grupos.set(g, [...(grupos.get(g) ?? []), n])
+  }
+  const izq: { g?: string; n?: string }[] = []
+  for (const [g, lista] of grupos) {
+    izq.push({ g })
+    for (const n of lista) izq.push({ n })
+  }
+  const der = Object.entries(inv).sort((a, b) => b[1] - a[1])
+  const filas = Math.max(izq.length, der.length, 1)
+  const DH = 34 + filas * 15 + 22
+  P(caja(DX, DY, DW, DH, COLOR.haiku))
+  P(txt(DX + 10, DY + 16, `AGENTES DISPONIBLES · ${ts.length}`, { c: COLOR.haiku, b: true }))
+  P(txt(DX + DW - 10, DY + 16, `${totalInv} invocaciones en la sesión`, { c: COLOR.texto, fs: 10, a: 'end' }))
+  const colIzq = DX + 10, colDer = DX + DW / 2 + 8, anchoCol = DW / 2 - 18
+  izq.forEach((f, i) => {
+    const y = DY + 38 + i * 15
+    if (f.g !== undefined) {
+      P(txt(colIzq, y, cabe(f.g.toUpperCase(), anchoCol, 9), { c: f.g === 'genéricos' ? COLOR.dim : COLOR.amarillo, fs: 9, b: true }))
+      return
+    }
+    const n = f.n ?? ''
+    const fam = familiaDeRegla(n)
+    P(`<rect x="${colIzq + 6}" y="${y - 8}" width="8" height="8" fill="${colorFamilia(fam)}"/>`)
+    P(txt(colIzq + 20, y, cabe(n, anchoCol - 50, 10), { fs: 10, c: inv[n] ? COLOR.texto : COLOR.dim }))
+    P(txt(colIzq + anchoCol, y, `×${inv[n] ?? 0}`, { fs: 10, a: 'end', c: inv[n] ? COLOR.haiku : COLOR.dim }))
+  })
+  if (der.length === 0) P(txt(colDer, DY + 38, 'ninguna todavía', { c: COLOR.dim, fs: 10 }))
+  der.forEach(([n, k], i) => {
+    const y = DY + 38 + i * 15
+    const ultimo = [...ags].reverse().find(a => a.tipo === n)
+    const fam = ultimo ? familiaDeModelo(ultimo.model) : familiaDeRegla(n)
+    P(cangrejo(colDer, y - 9, 12, colorFamilia(fam), 'plano'))
+    P(txt(colDer + 18, y, cabe(n, anchoCol - 48, 10), { fs: 10 }))
+    P(txt(colDer + anchoCol, y, `×${k}`, { fs: 10, a: 'end', c: COLOR.haiku }))
+  })
+  P(txt(DX + 10, DY + DH - 8, todos ? '▲ mostrando todos los tipos' : `▼ genéricos e invocados · ${ts.length} tipos en total`, { c: COLOR.dim, fs: 9 }))
+
+  // ---- agentes en ejecución (cuadrícula de 3)
+  const EX = HX, EW = HW
+  const EY = DY + DH + 24
+  P(enlace(EX + EW / 2, DY + DH, EX + EW / 2, EY - 2, COLOR.haiku, corriendo.length > 0))
+  const tarjetas = [...corriendo, ...recientes]
+  const CW = 146, CH = 98, GAP = 8
+  const filasT = Math.max(1, Math.ceil(tarjetas.length / 3))
+  const EH = 30 + (tarjetas.length === 0 ? 40 : filasT * (CH + GAP)) + 4
+  P(caja(EX, EY, EW, EH, COLOR.haiku, { glow: corriendo.length > 0 }))
+  P(txt(EX + 10, EY + 17, `AGENTES EN EJECUCIÓN · ${corriendo.length}`, { c: COLOR.haiku, b: true }))
+  P(txt(EX + EW - 10, EY + 17, corriendo.length > 0 ? 'trabajando' : 'en espera', { c: corriendo.length > 0 ? COLOR.amarillo : COLOR.dim, fs: 10, a: 'end' }))
+  if (tarjetas.length === 0) P(txt(EX + EW / 2, EY + 50, 'ningún subagente trabajando ahora', { c: COLOR.dim, fs: 10, a: 'middle' }))
+  tarjetas.forEach((a, i) => {
+    const cx = EX + 10 + (i % 3) * (CW + GAP)
+    const cy = EY + 28 + Math.floor(i / 3) * (CH + GAP)
+    const vivo = a.estado === 'en ejecución'
+    const fam = familiaDeModelo(a.model)
+    const cm = colorFamilia(fam)
+    const cb = vivo ? cm : a.estado === 'completed' ? COLOR.ok : COLOR.err
+    const reciente = a.fin !== null && ahora - a.fin < 8000
+    P(caja(cx, cy, CW, CH, cb, { glow: vivo }))
+    const t = ts.find(x => x.name === a.tipo)
+    P(`<rect x="${cx + 7}" y="${cy + 7}" width="6" height="6" fill="${cb}"/>`)
+    P(txt(cx + 17, cy + 13, cabe(`${grupoDe(a.tipo, t?.source ?? '')}${a.segundoPlano ? ' · bg' : ''}`, CW - 72, 9), { c: COLOR.dim, fs: 9 }))
+    const origen = a.origen === 'regla' ? '✓ regla' : a.origen === 'pedido' ? '✎ pedido' : a.origen === 'definido' ? '◆ definido' : 'heredado'
+    const cOrigen = a.origen === 'pedido' ? COLOR.amarillo : a.origen === 'regla' ? COLOR.ok : a.origen === 'definido' ? COLOR.texto : COLOR.dim
+    P(txt(cx + CW - 7, cy + 13, origen, { c: cOrigen, fs: 9, a: 'end' }))
+    P(cangrejo(cx + 8, cy + 22, 26, cm, vivo ? 'trabajando' : reciente && a.estado === 'completed' ? 'salta' : 'plano'))
+    const nombre = a.tipo.includes(':') ? a.tipo.slice(a.tipo.indexOf(':') + 1) : a.tipo
+    P(txt(cx + 40, cy + 30, cabe(nombre, CW - 46, 10), { b: true, fs: 10 }))
+    P(txt(cx + 40, cy + 44, cabe(modeloCorto(a.model), CW - 46, 9), { c: cm, fs: 9 }))
+    P(barraProgreso(cx + 8, cy + 56, CW - 16, vivo ? cm : cb, vivo ? null : 1))
+    P(txt(cx + 8, cy + 76, cabe(a.descripcion, CW - 16, 9), { c: COLOR.dim, fs: 9 }))
+    const dur = a.fin !== null ? ` · ${Math.max(1, Math.round((a.fin - a.inicio) / 1000))}s` : ''
+    const estado = vivo
+      ? `${a.ultimaHerramienta ? `usando ${a.ultimaHerramienta}` : 'trabajando'} · ${a.herramientas} herr.`
+      : `${a.estado === 'completed' ? '✓ entregó' : a.estado === 'failed' ? '✗ falló' : '■ detenido'}${dur} · ${a.herramientas} herr.`
+    P(txt(cx + 8, cy + 90, cabe(estado, CW - 16, 9), { c: vivo ? COLOR.amarillo : cb, fs: 9 }))
+  })
+
+  // ---- de vuelta al orquestador
+  const VW = 300, VX = EX + (EW - VW) / 2, VY = EY + EH + 24, VH = 46
+  const entregaReciente = ent !== null && ahora - ent.t < 8000
+  P(enlace(EX + EW / 2, EY + EH, EX + EW / 2, VY - 2, COLOR.ok, entregaReciente))
+  P(caja(VX, VY, VW, VH, cOrq, { glow: entregaReciente }))
+  P(cangrejo(VX + 10, VY + 10, 32, cOrq, entregaReciente ? 'salta' : 'quieto'))
+  P(txt(VX + 52, VY + 19, 'de vuelta al orquestador', { c: cOrq, b: true }))
+  P(txt(VX + 52, VY + 35, cabe(
+    ent === null
+      ? `${modelo} recibe · revisa`
+      : `${ent.tipo} ${ent.estado === 'completed' ? 'entregó' : ent.estado === 'failed' ? 'falló' : 'se detuvo'} · ${ent.duracion}s → ${modelo} revisa`,
+    VW - 60, 10), { c: COLOR.texto, fs: 10 }))
+
+  // ---- línea lateral del advisor: "antes de terminar"
+  const ladoX = AX + 24
+  P(`<line x1="${ladoX}" y1="${AY + AH}" x2="${ladoX}" y2="${VY + VH / 2}" stroke="${COLOR.adv}" stroke-width="1.2" stroke-dasharray="2 4" opacity="0.55"/>`)
+  P(enlace(ladoX, VY + VH / 2, VX - 2, VY + VH / 2, COLOR.adv, false))
+  P(txt(ladoX + 8, VY + VH / 2 - 6, '◆ antes de terminar', { c: COLOR.adv, fs: 10 }))
+
+  // ---- registro de sesión
+  const RX = 10, RW = W - 20, RY = VY + VH + 22
+  const ultimas = reg.slice(-8)
+  const RH = 28 + Math.max(1, ultimas.length) * 15 + 6
+  P(caja(RX, RY, RW, RH, COLOR.borde))
+  P(txt(RX + 10, RY + 17, 'registro de sesión', { c: COLOR.texto, b: true }))
+  if (ultimas.length === 0) P(txt(RX + 10, RY + 38, 'vacío', { c: COLOR.dim, fs: 10 }))
+  const tono = (t: Entrada['tono']) =>
+    t === 'ok' ? COLOR.ok : t === 'error' ? COLOR.err : t === 'advisor' ? COLOR.adv : t === 'orq' ? COLOR.opus : t === 'regla' ? COLOR.amarillo : COLOR.haiku
+  ultimas.forEach((r, i) => {
+    const y = RY + 38 + i * 15
+    P(txt(RX + 10, y, hora(r.t), { c: COLOR.dim, fs: 10 }))
+    P(txt(RX + 80, y, cabe(r.quien, 170, 10), { c: tono(r.tono), fs: 10, b: true }))
+    P(txt(RX + 260, y, cabe(r.que, 180, 10), { fs: 10 }))
+    P(txt(RX + 450, y, cabe(r.detalle, RW - 460, 10), { c: COLOR.dim, fs: 10 }))
+  })
+
+  // ---- línea de estado tipo terminal
+  const SY = RY + RH + 20
+  const carpeta = o.cwd ? o.cwd.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? '' : ''
+  P(`<text x="14" y="${SY}" font-size="11"><tspan fill="${COLOR.herr}">~/${esc(carpeta)} $</tspan><tspan fill="${COLOR.texto}"> claude --model ${esc(alias)}</tspan>${adv.consultas > 0 ? `<tspan fill="${COLOR.adv}"> --advisor</tspan>` : ''}</text>`)
+  const ultimoVivo = corriendo[corriendo.length - 1]
+  const subFam = ultimoVivo !== undefined ? familiaDeModelo(ultimoVivo.model) : 'haiku'
+  const est = (et: string, v: string, c: string) => `<tspan fill="${COLOR.dim}">${et} </tspan><tspan fill="${c}">[${esc(v)}]</tspan>  `
+  P(`<text x="14" y="${SY + 16}" font-size="10">${
+    est(subFam, corriendo.length > 0 ? 'trabajando' : 'quietos', corriendo.length > 0 ? COLOR.amarillo : COLOR.dim)
+  }${est('subagentes', `${corriendo.length}/${totalInv}`, COLOR.haiku)}${
+    est('advisor', advAhora ? 'consultado' : adv.consultas > 0 ? 'esperando' : 'sin uso', COLOR.adv)
+  }${est('contexto', o.contextoPct !== null ? `${o.contextoPct}%` : '—', COLOR.herr)}</text>`)
+
+  const H = SY + 28
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${FONT}">
+<defs>
+  <pattern id="rejilla" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#ffffff" stroke-opacity="0.035"/></pattern>
+  <marker id="flecha" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#9aa1ad"/></marker>
+  <filter id="glow" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  ${simbolos()}
+</defs>
+<rect width="${W}" height="${H}" fill="${COLOR.fondo}"/><rect width="${W}" height="${H}" fill="url(#rejilla)"/>
+${partes.join('\n')}
+</svg>`
+
+  const alt = `Mapa de agentes: ${modelo} orquesta, ${ahoraTxt}; ${corriendo.length} subagentes en ejecución de ${totalInv} invocados; ${totalHerr} llamadas a herramientas; advisor con ${adv.consultas} consultas.`
+  return { svg, alt, ancho: W, alto: H }
+}
