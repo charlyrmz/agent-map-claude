@@ -100,7 +100,7 @@ recibió `['haiku', 'opus', 'haiku', undefined]`: el último queda en manos de s
 ### SVG en escritorio, texto en la terminal
 
 Cada superficie de Claude Code dibuja elementos distintos: la app de escritorio admite
-`Svg` (con animación SMIL cuando se dibuja como `isInteractive`), la terminal no. El
+`Svg` (con animación SMIL, también cuando lo dibuja como imagen), la terminal no. El
 panel pregunta a la tabla de elementos de la superficie y elige: en escritorio, el mapa
 con conexiones animadas y el cangrejo con tres poses (parpadea en espera, mueve patas y
 pinzas al trabajar, salta al entregar); en la terminal, las mismas secciones en texto.
@@ -108,6 +108,25 @@ El mapa usa `<symbol>` para no repetir el pixel art. Medido en una sesión real 
 de agente listados, 6 herramientas, sin tarjetas), pesó 19 517 bytes; crece con cada
 tarjeta, invocación o tipo mostrado, pero queda muy por debajo del límite de 131 072
 caracteres del elemento, y una prueba lo comprueba.
+
+### El mapa se dibuja como imagen y con alto fijo
+
+El panel hacía un parpadeo negro con cada actualización. Con `isInteractive`, la app pone
+el SVG en un marco aislado que se recarga cada vez que cambia el SVG; como imagen, cambia
+sin quedar en blanco. El mapa no usa hover ni `<title>`, así que no pierde nada, y la
+animación SMIL sigue corriendo. Se aisló cambiando una sola variable a la vez, con las
+mismas llamadas a herramientas y un subagente de solo lectura:
+
+| Modo | Alto | Herramientas | Subagente |
+|---|---|---|---|
+| marco (`isInteractive`) | variable | parpadea | parpadea |
+| marco (`isInteractive`) | fijo | parpadea | parpadea |
+| imagen | fijo | sin parpadeo | sin parpadeo |
+
+Además, las secciones reservan sus filas (6 herramientas, 2 filas de tarjetas, 8 líneas de
+registro; los tipos disponibles crecen de 4 en 4) para que el panel no salte de tamaño
+durante la sesión: antes pasaba de 680 a 1042 px. Una prueba exige que el alto no cambie
+con herramientas, agentes ni registro nuevos.
 
 ### Un observador nunca debe romper la sesión
 

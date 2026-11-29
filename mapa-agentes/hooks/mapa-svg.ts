@@ -136,6 +136,14 @@ const barraProgreso = (x: number, y: number, w: number, c: string, valor: number
 }
 
 // ---------------------------------------------------------------- mapa
+// Filas reservadas: el alto del mapa no debe cambiar con cada actualización,
+// porque la app vuelve a montar el SVG al cambiar su tamaño (parpadeo negro).
+const FILAS_HERR = 6
+const FILAS_TARJETAS = 2
+const FILAS_REGISTRO = 8
+const PASO_DISP = 4
+const escalon = (n: number, paso: number) => Math.ceil(n / paso) * paso
+
 export const construirMapa = (d: DatosMapa) => {
   const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora } = d
   const partes: string[] = []
@@ -228,9 +236,9 @@ export const construirMapa = (d: DatosMapa) => {
   const HY = OY + OH + 24
   P(enlace(OX + OW / 2, OY + OH, OX + OW / 2, HY - 2, cOrq, activo))
   const totalHerr = Object.values(herrs).reduce((s, n) => s + n, 0)
-  const top = Object.entries(herrs).sort((a, b) => b[1] - a[1]).slice(0, 6)
+  const top = Object.entries(herrs).sort((a, b) => b[1] - a[1]).slice(0, FILAS_HERR)
   const maxH = top[0]?.[1] ?? 1
-  const HH = 34 + Math.max(1, top.length) * 17 + 18
+  const HH = 34 + FILAS_HERR * 17 + 18
   P(caja(HX, HY, HW, HH, COLOR.herr, { glow: o.estado === 'herramienta' }))
   P(`<rect x="${HX + 1}" y="${HY + 1}" width="${HW - 2}" height="20" fill="${COLOR.herr}" opacity="0.12"/>`)
   P(txt(HX + 10, HY + 15, 'HERRAMIENTAS · orquestador', { c: COLOR.herr, b: true }))
@@ -267,7 +275,8 @@ export const construirMapa = (d: DatosMapa) => {
     for (const n of lista) izq.push({ n })
   }
   const der = Object.entries(inv).sort((a, b) => b[1] - a[1])
-  const filas = Math.max(izq.length, der.length, 1)
+  // crece por escalones: un tipo nuevo casi nunca cambia el alto
+  const filas = escalon(Math.max(izq.length, der.length, 1), PASO_DISP)
   const DH = 34 + filas * 15 + 22
   P(caja(DX, DY, DW, DH, COLOR.haiku))
   P(txt(DX + 10, DY + 16, `AGENTES DISPONIBLES · ${ts.length}`, { c: COLOR.haiku, b: true }))
@@ -302,12 +311,13 @@ export const construirMapa = (d: DatosMapa) => {
   P(enlace(EX + EW / 2, DY + DH, EX + EW / 2, EY - 2, COLOR.haiku, corriendo.length > 0))
   const tarjetas = [...corriendo, ...recientes]
   const CW = 146, CH = 98, GAP = 8
-  const filasT = Math.max(1, Math.ceil(tarjetas.length / 3))
-  const EH = 30 + (tarjetas.length === 0 ? 40 : filasT * (CH + GAP)) + 4
+  // siempre caben 6 tarjetas (2 filas); solo crece con más de 6 agentes a la vez
+  const filasT = Math.max(FILAS_TARJETAS, Math.ceil(tarjetas.length / 3))
+  const EH = 30 + filasT * (CH + GAP) + 4
   P(caja(EX, EY, EW, EH, COLOR.haiku, { glow: corriendo.length > 0 }))
   P(txt(EX + 10, EY + 17, `AGENTES EN EJECUCIÓN · ${corriendo.length}`, { c: COLOR.haiku, b: true }))
   P(txt(EX + EW - 10, EY + 17, corriendo.length > 0 ? 'trabajando' : 'en espera', { c: corriendo.length > 0 ? COLOR.amarillo : COLOR.dim, fs: 10, a: 'end' }))
-  if (tarjetas.length === 0) P(txt(EX + EW / 2, EY + 50, 'ningún subagente trabajando ahora', { c: COLOR.dim, fs: 10, a: 'middle' }))
+  if (tarjetas.length === 0) P(txt(EX + EW / 2, EY + 28 + (EH - 28) / 2, 'ningún subagente trabajando ahora', { c: COLOR.dim, fs: 10, a: 'middle' }))
   tarjetas.forEach((a, i) => {
     const cx = EX + 10 + (i % 3) * (CW + GAP)
     const cy = EY + 28 + Math.floor(i / 3) * (CH + GAP)
@@ -357,8 +367,8 @@ export const construirMapa = (d: DatosMapa) => {
 
   // ---- registro de sesión
   const RX = 10, RW = W - 20, RY = VY + VH + 22
-  const ultimas = reg.slice(-8)
-  const RH = 28 + Math.max(1, ultimas.length) * 15 + 6
+  const ultimas = reg.slice(-FILAS_REGISTRO)
+  const RH = 28 + FILAS_REGISTRO * 15 + 6
   P(caja(RX, RY, RW, RH, COLOR.borde))
   P(txt(RX + 10, RY + 17, 'registro de sesión', { c: COLOR.texto, b: true }))
   if (ultimas.length === 0) P(txt(RX + 10, RY + 38, 'vacío', { c: COLOR.dim, fs: 10 }))

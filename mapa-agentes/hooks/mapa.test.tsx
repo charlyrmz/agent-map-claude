@@ -1,5 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
+import type { Agente, Orquestador } from '../types'
+import { construirMapa } from './mapa-svg'
 import { familiaDeRegla } from './reglas'
 
 const PANE = {
@@ -114,4 +116,31 @@ test('el mapa refleja reglas, herramientas, subagentes y entregas', async ($, on
   expect((await term.find({ type: 'Text', text: /EN EJECUCIÓN · 3/ }))?.text).toBeTruthy()
   expect((await term.find({ type: 'Text', text: /llamadas 4/ }))?.text).toBe('llamadas 4')
   await term.unmount()
+})
+
+// La app vuelve a montar el SVG cuando cambia su tamaño y el panel parpadea:
+// las actualizaciones habituales no deben cambiar el alto del mapa.
+test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', () => {
+  const o: Orquestador = {
+    model: 'claude-opus-5-5', effort: 'high', estado: 'en espera', herramientaActual: '',
+    contextoPct: 10, contextoTokens: 1000, ventana: 10000, turnos: 1, cwd: 'D:/proyecto',
+  }
+  const ts = [{ name: 'explorer', description: '', source: 'user' }, { name: 'general-purpose', description: '', source: 'built-in' }]
+  const base = {
+    o, herrs: {}, ts, inv: {}, ags: [] as Agente[], reg: [], ent: null, todos: false, ahora: 1000,
+    adv: { consultas: 0, ultima: null, pedidaPor: null, turnoConsulta: null },
+  }
+  const agente = (id: string): Agente => ({
+    id, tipo: 'explorer', descripcion: 'buscar', model: 'claude-haiku-5-5', origen: 'regla',
+    estado: 'en ejecución', inicio: 0, fin: null, herramientas: 0, ultimaHerramienta: '', segundoPlano: false,
+  })
+  const vacio = construirMapa(base).alto
+  const lleno = construirMapa({
+    ...base,
+    herrs: { Bash: 5, Read: 4, Edit: 3, Grep: 2, Glob: 1, Write: 1, WebSearch: 1 },
+    inv: { explorer: 4 },
+    ags: [agente('a'), agente('b'), agente('c'), agente('d')],
+    reg: Array.from({ length: 12 }, (_, i) => ({ t: i, quien: 'explorer', que: 'lanzado', detalle: 'haiku', tono: 'agente' as const })),
+  }).alto
+  expect(lleno).toBe(vacio)
 })

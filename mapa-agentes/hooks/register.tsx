@@ -339,7 +339,9 @@ export const register: Register = on => {
       const ancho = Math.min(mapa.ancho, Math.max(320, cols * 8))
       return (
         <Box flexDirection="column">
-          <Svg source={mapa.svg} alt={mapa.alt} width={ancho} height={Math.round((mapa.alto * ancho) / mapa.ancho)} isInteractive />
+          {/* Como imagen y no en marco interactivo: el marco se recarga con cada
+              cambio del SVG y el panel parpadea en negro. El mapa no usa hover ni <title>. */}
+          <Svg source={mapa.svg} alt={mapa.alt} width={ancho} height={Math.round((mapa.alto * ancho) / mapa.ancho)} />
           {ts.length > 0 ? boton : null}
         </Box>
       )
