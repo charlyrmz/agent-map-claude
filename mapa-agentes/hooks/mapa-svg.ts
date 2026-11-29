@@ -1,5 +1,5 @@
 import type { Advisor, Agente, Agregado, Entrada, Entrega, Familia, Orquestador, TipoAgente } from '../types'
-import { familiaDeModelo, familiaDeRegla, modeloCorto } from './reglas'
+import { type ConfigReglas, REGLAS_POR_DEFECTO, avisoAjustes, familiaDeModelo, familiaPrevista, modeloCorto } from './reglas'
 
 export type DatosMapa = {
   o: Orquestador
@@ -14,6 +14,8 @@ export type DatosMapa = {
   ahora: number
   /** totales del proyecto guardados en `$.store`; null sin historial */
   hist: Agregado | null
+  /** opciones de /config; sin ellas, las reglas de fábrica */
+  reglas?: ConfigReglas
 }
 
 export const GENERICOS = ['Explore', 'Plan', 'general-purpose', 'claude-code-guide', 'web-fetch', 'statusline-setup', 'claude']
@@ -167,7 +169,8 @@ const PASO_DISP = 4
 const escalon = (n: number, paso: number) => Math.ceil(n / paso) * paso
 
 export const construirMapa = (d: DatosMapa) => {
-  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist } = d
+  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist, reglas = REGLAS_POR_DEFECTO } = d
+  const familiaDe = (tipo: string) => familiaPrevista(tipo, reglas).familia
   const partes: string[] = []
   const P = (s: string) => partes.push(s)
 
@@ -202,7 +205,7 @@ export const construirMapa = (d: DatosMapa) => {
   P(cangrejo(OX + 14, OY + 26, 52, cOrq, o.estado === 'en espera' ? 'quieto' : 'trabajando'))
   const tx = OX + 80
   P(txt(tx, OY + 20, `${modelo} · ORQUESTADOR`, { c: cOrq, b: true, fs: 12 }))
-  P(txt(tx, OY + 36, '★ dirige · reparte · revisa', { c: COLOR.amarillo, fs: 10 }))
+  P(txt(tx, OY + 36, reglas.activas ? '★ dirige · reparte · revisa' : '★ dirige · reglas apagadas', { c: COLOR.amarillo, fs: 10 }))
   const ahoraTxt =
     o.estado === 'en espera' ? 'en espera' :
     o.estado === 'advisor' ? 'consulta al advisor…' :
@@ -311,7 +314,7 @@ export const construirMapa = (d: DatosMapa) => {
       return
     }
     const n = f.n ?? ''
-    const fam = familiaDeRegla(n)
+    const fam = familiaDe(n)
     P(`<rect x="${colIzq + 6}" y="${y - 8}" width="8" height="8" fill="${colorFamilia(fam)}"/>`)
     P(txt(colIzq + 20, y, cabe(n, anchoCol - 50, 10), { fs: 10, c: inv[n] ? COLOR.texto : COLOR.dim }))
     P(txt(colIzq + anchoCol, y, `×${inv[n] ?? 0}`, { fs: 10, a: 'end', c: inv[n] ? COLOR.haiku : COLOR.dim }))
@@ -320,7 +323,7 @@ export const construirMapa = (d: DatosMapa) => {
   der.forEach(([n, k], i) => {
     const y = DY + 38 + i * 15
     const ultimo = [...ags].reverse().find(a => a.tipo === n)
-    const fam = ultimo ? familiaDeModelo(ultimo.model) : familiaDeRegla(n)
+    const fam = ultimo ? familiaDeModelo(ultimo.model) : familiaDe(n)
     P(cangrejo(colDer, y - 9, 12, colorFamilia(fam), 'plano'))
     P(txt(colDer + 18, y, cabe(n, anchoCol - 48, 10), { fs: 10 }))
     P(txt(colDer + anchoCol, y, `×${k}`, { fs: 10, a: 'end', c: COLOR.haiku }))
@@ -352,8 +355,8 @@ export const construirMapa = (d: DatosMapa) => {
     const t = ts.find(x => x.name === a.tipo)
     P(`<rect x="${cx + 7}" y="${cy + 7}" width="6" height="6" fill="${cb}"/>`)
     P(txt(cx + 17, cy + 13, cabe(`${grupoDe(a.tipo, t?.source ?? '')}${a.segundoPlano ? ' · bg' : ''}`, CW - 72, 9), { c: COLOR.dim, fs: 9 }))
-    const origen = a.origen === 'regla' ? '✓ regla' : a.origen === 'pedido' ? '✎ pedido' : a.origen === 'definido' ? '◆ definido' : 'heredado'
-    const cOrigen = a.origen === 'pedido' ? COLOR.amarillo : a.origen === 'regla' ? COLOR.ok : a.origen === 'definido' ? COLOR.texto : COLOR.dim
+    const origen = a.origen === 'regla' ? '✓ regla' : a.origen === 'ajuste' ? '⚙ ajuste' : a.origen === 'pedido' ? '✎ pedido' : a.origen === 'definido' ? '◆ definido' : 'heredado'
+    const cOrigen = a.origen === 'pedido' || a.origen === 'ajuste' ? COLOR.amarillo : a.origen === 'regla' ? COLOR.ok : a.origen === 'definido' ? COLOR.texto : COLOR.dim
     P(txt(cx + CW - 7, cy + 13, origen, { c: cOrigen, fs: 9, a: 'end' }))
     P(cangrejo(cx + 8, cy + 22, 26, cm, vivo ? 'trabajando' : reciente && a.estado === 'completed' ? 'salta' : 'plano', ahora, a.fin ?? 0))
     const nombre = a.tipo.includes(':') ? a.tipo.slice(a.tipo.indexOf(':') + 1) : a.tipo
@@ -399,7 +402,7 @@ export const construirMapa = (d: DatosMapa) => {
     fi(101, hist.topAgentes.length > 0 ? 'más usados' : 'sin subagentes aún', { c: COLOR.dim })
     hist.topAgentes.forEach(([n, k], i) => {
       const y = IY + 116 + i * 15
-      P(`<rect x="${IX + 12}" y="${y - 8}" width="8" height="8" fill="${colorFamilia(familiaDeRegla(n))}"/>`)
+      P(`<rect x="${IX + 12}" y="${y - 8}" width="8" height="8" fill="${colorFamilia(familiaDe(n))}"/>`)
       P(txt(IX + 26, y, cabe(n, IW - 70, 10), { fs: 10 }))
       P(txt(IX + IW - 10, y, `×${k}`, { fs: 10, a: 'end', c: COLOR.haiku }))
     })
@@ -418,6 +421,8 @@ export const construirMapa = (d: DatosMapa) => {
   const RH = 28 + FILAS_REGISTRO * 15 + 6
   P(caja(RX, RY, RW, RH, COLOR.borde))
   P(txt(RX + 10, RY + 17, 'registro de sesión', { c: COLOR.texto, b: true }))
+  const aviso = avisoAjustes(reglas.invalidas)
+  if (aviso !== '') P(txt(RX + RW - 10, RY + 17, cabe(aviso, RW - 160, 10), { c: COLOR.err, fs: 10, a: 'end' }))
   if (ultimas.length === 0) P(txt(RX + 10, RY + 38, 'vacío', { c: COLOR.dim, fs: 10 }))
   const tono = (t: Entrada['tono']) =>
     t === 'ok' ? COLOR.ok : t === 'error' ? COLOR.err : t === 'advisor' ? COLOR.adv : t === 'orq' ? COLOR.opus : t === 'regla' ? COLOR.amarillo : COLOR.haiku

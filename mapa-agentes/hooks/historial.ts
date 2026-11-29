@@ -78,7 +78,7 @@ export const upsert = (h: Historial, id: string, r: ResumenEjecucion, max = MAX_
 
 const sumar = (destino: Record<string, number>, origen: Record<string, number>) => {
   // hasOwn: un nombre como `constructor` no debe leer lo heredado de Object.prototype
-  for (const [k, n] of Object.entries(origen)) destino[k] = (Object.hasOwn(destino, k) ? destino[k] : 0) + n
+  for (const [k, n] of Object.entries(origen)) destino[k] = (Object.hasOwn(destino, k) ? (destino[k] ?? 0) : 0) + n
 }
 
 /** Totales del proyecto: el equivalente de un GROUP BY sobre las ejecuciones guardadas. */

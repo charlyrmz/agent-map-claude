@@ -100,6 +100,29 @@ Prueba real con el motor (`mapa.test.tsx`): al lanzar `Explore` y `Plan` sin mod
 `general-purpose` pidiendo Haiku y `ecc:code-reviewer` (de un plugin) sin modelo, el motor
 recibió `['haiku', 'opus', 'haiku', undefined]`: el último queda en manos de su definición.
 
+### Las reglas se ajustan desde `/config`, sin editar patrones
+
+El manifiesto declara tres campos de `userConfig`, que aparecen en el menú `/config` y
+llegan al mod como `register(on, options)`; cambiar uno recarga el mod con los valores
+nuevos.
+
+| Campo | Por defecto | Para qué |
+|---|---|---|
+| `reglas_activas` | sí | apagarlo deja al mod solo como observador: no cambia ningún modelo |
+| `asignaciones` | vacía | `tipo=familia` separadas por comas (p. ej. `implementer=haiku, reviewer=opus`), con prioridad sobre los patrones; es texto porque `/config` no dibuja campos de lista |
+| `familia_por_defecto` | sonnet | la familia de los tipos que no coinciden con nada |
+
+Orden al lanzar un subagente: un modelo pedido se respeta; luego una asignación (también
+para agentes de plugins, porque es una decisión explícita del usuario); luego los
+patrones (solo agentes integrados y propios); luego la familia por defecto. Las tarjetas
+marcan con **⚙ ajuste** lo que decidió una asignación.
+
+Los patrones no se editan desde `/config`: una expresión regular escrita a mano puede ser
+inválida o catastróficamente lenta (ReDoS), y una asignación cubre cualquier caso. Una
+asignación mal escrita (`explorer=gpt`) no rompe la carga: se ignora y el panel lo avisa
+en el encabezado del registro, calculado de las opciones y no escrito en el estado desde
+el dibujo, lo que en las pruebas resultó poco fiable.
+
 ### SVG en escritorio, texto en la terminal
 
 Cada superficie de Claude Code dibuja elementos distintos: la app de escritorio admite
@@ -250,7 +273,6 @@ test mapa-agentes`). No usa secretos.
 
 ## Próximos pasos
 
-- Reglas de modelo configurables desde el menú de ajustes (`userConfig`).
 - Probar la sección del advisor con un advisor configurado.
 - Historial: usar la raíz del repositorio como proyecto en lugar del cwd exacto, y una
   clave por ejecución para que dos ventanas en el mismo proyecto no compartan escritura.

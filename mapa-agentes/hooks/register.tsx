@@ -15,7 +15,7 @@ import type {
 } from '../types'
 import { CLAVE_INDICE, agregar, claveProyecto, leerHistorial, leerIndice, registrarEnIndice, upsert } from './historial'
 import { COLOR, colorFamilia, construirMapa, favoritos, transcurrido } from './mapa-svg'
-import { familiaDeModelo, familiaDeRegla, modeloCorto } from './reglas'
+import { avisoAjustes, familiaDeModelo, familiaPrevista, leerConfig, modeloCorto } from './reglas'
 
 const PANE = 'mapa-agentes'
 const TITULO = 'Mapa de agentes'
@@ -152,7 +152,10 @@ const guardarHistorial = ($: EngineInterface) =>
 const estadoDeTarea = (s: string): Agente['estado'] =>
   s === 'running' || s === 'pending' ? 'en ejecución' : s === 'completed' ? 'completed' : s === 'failed' ? 'failed' : 'stopped'
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  // opciones de /config; un cambio recarga el mod y vuelve a pasar por aquí
+  const reglas = leerConfig(options)
+
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await seguro(async () => {
@@ -285,7 +288,7 @@ export const register: Register = on => {
     const agentId = e.agentId
     await seguro(async () => {
       if (agentId === undefined) {
-        await update($, herramientas, m => ({ ...m, [tool]: (Object.hasOwn(m, tool) ? m[tool] : 0) + 1 }))
+        await update($, herramientas, m => ({ ...m, [tool]: (Object.hasOwn(m, tool) ? (m[tool] ?? 0) : 0) + 1 }))
         await update($, orq, (o): Orquestador => ({ ...o, estado: 'herramienta', herramientaActual: tool }))
       } else {
         await update($, agentes, list =>
@@ -303,9 +306,10 @@ export const register: Register = on => {
   })
 
   // Reglas de modelo: opus planifica, sonnet programa, haiku explora.
-  // Solo para agentes integrados y propios (~/.claude/agents, .claude/agents):
-  // los de plugins conservan el modelo con que los definió su autor.
-  // Un modelo pedido explícitamente se respeta.
+  // Orden: un modelo pedido se respeta; luego una asignación de /config (también para
+  // agentes de plugins: es una decisión explícita del usuario); luego los patrones,
+  // solo para agentes integrados y propios: los de plugins conservan el de su autor.
+  // Con las reglas apagadas no se toca ningún modelo.
   on('agent.spawn', async ($, e, next) => {
     const tipo = e.subagentType || (e.fork ? 'fork' : 'general-purpose')
     let origen: OrigenModelo = 'heredado'
@@ -317,16 +321,22 @@ export const register: Register = on => {
         esDePlugin = lista.find(t => t.name === tipo)?.source === 'plugin'
       })
     }
+    const prevista = familiaPrevista(tipo, reglas)
     // forks, teammates, workflows y reanudaciones: el motor no deja cambiar su modelo
     if (e.fork || e.isTeammate || e.workflow || e.resume) {
       origen = 'heredado'
     } else if (e.model !== undefined && e.model !== '') {
       origen = 'pedido'
+    } else if (!reglas.activas) {
+      origen = esDePlugin ? 'definido' : 'heredado'
+    } else if (prevista.deAjuste) {
+      origen = 'ajuste'
+      entrada = { ...e, model: prevista.familia }
     } else if (esDePlugin) {
       origen = 'definido'
     } else {
       origen = 'regla'
-      entrada = { ...e, model: familiaDeRegla(tipo) }
+      entrada = { ...e, model: prevista.familia }
     }
     const r = await next(entrada)
     // una reanudación vuelve a poner en marcha la tarjeta existente
@@ -362,10 +372,9 @@ export const register: Register = on => {
             },
           ].slice(-40),
         )
-        await update($, invocaciones, m => ({ ...m, [tipo]: (Object.hasOwn(m, tipo) ? m[tipo] : 0) + 1 }))
-        const detalle =
-          origen === 'regla' ? `regla → ${modeloCorto(r.model)}` : origen === 'pedido' ? `pedido → ${modeloCorto(r.model)}` : origen === 'definido' ? `definido → ${modeloCorto(r.model)}` : modeloCorto(r.model)
-        await anotar($, tipo, `lanzado · ${corto(e.description, 28)}`, detalle, origen === 'regla' ? 'regla' : 'agente')
+        await update($, invocaciones, m => ({ ...m, [tipo]: (Object.hasOwn(m, tipo) ? (m[tipo] ?? 0) : 0) + 1 }))
+        const detalle = origen === 'heredado' ? modeloCorto(r.model) : `${origen} → ${modeloCorto(r.model)}`
+        await anotar($, tipo, `lanzado · ${corto(e.description, 28)}`, detalle, origen === 'regla' || origen === 'ajuste' ? 'regla' : 'agente')
       })
     }
     return r
@@ -447,7 +456,7 @@ export const register: Register = on => {
     // ---------- superficies con SVG: el mapa completo
     if (e.surface !== 'terminal' && 'Svg' in tabla && tabla.Svg) {
       const Svg = tabla.Svg
-      const mapa = construirMapa({ o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist })
+      const mapa = construirMapa({ o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist, reglas })
       const cols = e.props.bodyColumns ?? 80
       // el panel mide en celdas; a ~8px por celda, el mapa se ajusta a lo ancho
       const ancho = Math.min(mapa.ancho, Math.max(320, cols * 8))
@@ -515,7 +524,7 @@ export const register: Register = on => {
         {seccion('disp', `DISPONIBLES · ${ts.length}`, COLOR.haiku, `${totalInv} invocaciones`, [
           ...visibles.map(n => (
             <Text key={`t-${n}`}>
-              <Text color={colorFamilia(familiaDeRegla(n))}>■ </Text>
+              <Text color={colorFamilia(familiaPrevista(n, reglas).familia)}>■ </Text>
               <Text dimColor={!inv[n]}>{`${corto(n, 30)} ×${inv[n] ?? 0}`}</Text>
             </Text>
           )),
@@ -528,7 +537,7 @@ export const register: Register = on => {
         {seccion('vuelta', 'DE VUELTA AL ORQUESTADOR', COLOR.opus, '', [
           <Text key="v">{ent === null ? 'sin entregas aún' : `${hora(ent.t)} · ${ent.tipo} ${ent.estado === 'completed' ? 'entregó' : ent.estado} · ${ent.duracion}s`}</Text>,
         ])}
-        {seccion('reg', 'REGISTRO DE SESIÓN', COLOR.dim, '', [
+        {seccion('reg', 'REGISTRO DE SESIÓN', COLOR.dim, avisoAjustes(reglas.invalidas), [
           ...reg.slice(-8).map((r, i) => <Text key={`l-${i}`}>{`${hora(r.t)} ${corto(r.quien, 16).padEnd(16)} ${r.que} · ${r.detalle}`}</Text>),
         ])}
         {seccion('hist', 'HISTORIAL DEL PROYECTO', COLOR.dim, hist ? `${hist.sesiones} sesiones` : '', [

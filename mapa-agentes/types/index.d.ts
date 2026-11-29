@@ -15,7 +15,7 @@ export type Orquestador = {
 export type TipoAgente = { name: string; description: string; source: string }
 
 /** De dónde salió el modelo de un subagente. */
-export type OrigenModelo = 'regla' | 'pedido' | 'definido' | 'heredado'
+export type OrigenModelo = 'regla' | 'ajuste' | 'pedido' | 'definido' | 'heredado'
 
 export type Agente = {
   id: string

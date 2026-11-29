@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Agente, Historial, Orquestador, ResumenEjecucion } from '../types'
 import { agregar, claveProyecto, leerHistorial, leerIndice, normalizarRuta, registrarEnIndice, upsert, vacio } from './historial'
 import { construirMapa, transcurrido } from './mapa-svg'
-import { familiaDeRegla } from './reglas'
+import { familiaDeRegla, familiaPrevista, leerConfig } from './reglas'
 
 const PANE = {
   plugin: 'mapa-agentes',
@@ -209,7 +209,7 @@ test('historial: rutas, validación, upsert idempotente, retención y agregados'
   h = upsert(h, 's1:0', resumen('s1', 10))
   h = upsert(h, 's1:0', resumen('s1', 20, { herramientas: { Bash: 5 } }))
   expect(Object.keys(h.ejecuciones)).toEqual(['s1:0'])
-  expect(h.ejecuciones['s1:0'].herramientas.Bash).toBe(5)
+  expect(h.ejecuciones['s1:0']?.herramientas.Bash).toBe(5)
 
   // una reanudación (misma sesión, otra ejecución) suma; las sesiones se cuentan distintas
   h = upsert(h, 's1:500', resumen('s1', 600, { herramientas: { Read: 3 }, agentes: { reviewer: 2 } }))
@@ -276,7 +276,7 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
 
   const guardado = leerHistorial(store[clave])
   expect(Object.keys(guardado.ejecuciones).sort()).toEqual(['s0:0', 's1:1000000'])
-  expect(guardado.ejecuciones['s1:1000000'].herramientas).toEqual({ Bash: 2 })
+  expect(guardado.ejecuciones['s1:1000000']?.herramientas).toEqual({ Bash: 2 })
 
   const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
@@ -300,8 +300,8 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
     $.turn.complete({ ...turno, turnId: 't3' }),
   ])
   const tras = leerHistorial(store[clave]).ejecuciones['s1:1000000']
-  expect(tras.fallidos).toBe(1)
-  expect(tras.agentes).toEqual({ explorer: 1 })
+  expect(tras?.fallidos).toBe(1)
+  expect(tras?.agentes).toEqual({ explorer: 1 })
 
   // /clear: el proceso sigue con otra sesión y lo que siga es otra ejecución, sin sumarse
   sesionId = 's2'
@@ -311,9 +311,9 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
   await $.turn.complete({ ...turno, turnId: 't4' })
   const final = leerHistorial(store[clave])
   expect(Object.keys(final.ejecuciones).sort()).toEqual(['s0:0', 's1:1000000', 's2:1005000'])
-  expect(final.ejecuciones['s1:1000000'].herramientas).toEqual({ Bash: 2 })
-  expect(final.ejecuciones['s2:1005000'].herramientas).toEqual({ Read: 1 })
-  expect(final.ejecuciones['s2:1005000'].fallidos).toBe(0)
+  expect(final.ejecuciones['s1:1000000']?.herramientas).toEqual({ Bash: 2 })
+  expect(final.ejecuciones['s2:1005000']?.herramientas).toEqual({ Read: 1 })
+  expect(final.ejecuciones['s2:1005000']?.fallidos).toBe(0)
   expect(store['historial-indice']).toEqual({ [clave]: 1_005_000 })
 })
 
@@ -336,4 +336,98 @@ test('una ejecución con -p no se guarda en el historial', async ($, on) => {
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
   expect(Object.keys(store)).toEqual([])
+})
+
+// ---------------------------------------------------------------- reglas desde /config
+test('leerConfig valida las opciones y familiaPrevista respeta la prioridad', () => {
+  const cfg = leerConfig({
+    asignaciones: ['Implementer=HAIKU', 'ecc:code-reviewer = sonnet, reviewer=haiku', 'explorer=gpt', 'sin-igual', ''],
+    familia_por_defecto: 'opus',
+  })
+  expect(cfg.activas).toBe(true)
+  expect(cfg.porDefecto).toBe('opus')
+  expect({ ...cfg.asignaciones }).toEqual({ implementer: 'haiku', 'ecc:code-reviewer': 'sonnet', reviewer: 'haiku' })
+  expect(cfg.invalidas).toEqual(['explorer=gpt', 'sin-igual'])
+
+  // asignación > patrón > por defecto
+  expect(familiaPrevista('reviewer', cfg)).toEqual({ familia: 'haiku', deAjuste: true })
+  expect(familiaPrevista('Plan', cfg)).toEqual({ familia: 'opus', deAjuste: false })
+  expect(familiaPrevista('Explore', cfg)).toEqual({ familia: 'haiku', deAjuste: false })
+  expect(familiaPrevista('general-purpose', cfg)).toEqual({ familia: 'opus', deAjuste: false })
+  expect(familiaPrevista('constructor', cfg).deAjuste).toBe(false)
+
+  // sin opciones o con valores fuera de lugar: las reglas de fábrica
+  expect(leerConfig({})).toEqual({ activas: true, asignaciones: {}, porDefecto: 'sonnet', invalidas: [] })
+  expect(leerConfig({ familia_por_defecto: 'gpt', reglas_activas: false })).toMatchObject({ activas: false, porDefecto: 'sonnet' })
+})
+
+test(
+  'las asignaciones de /config eligen el modelo, también para agentes de plugins',
+  { options: { asignaciones: 'implementer=haiku, ecc:code-reviewer=sonnet, explorer=gpt', familia_por_defecto: 'opus' } },
+  async ($, on) => {
+    const pedidos: (string | undefined)[] = []
+    mock.clock(on, { now: 1_000_000 })
+    on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('session.model', () => ({ value: 'claude-opus-5-5' }))
+    on('session.id', () => ({ value: 's1' }))
+    on('agent.list', () => ({ value: [] }))
+    on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('agent.spawn', (_, e) => {
+      pedidos.push(e.model)
+      return { model: `claude-${e.model ?? 'sonnet'}-5-5`, agentId: `a${pedidos.length}` }
+    })
+
+    await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+    const lanzar = (subagentType: string, model?: string) =>
+      $.agent.spawn({
+        tool_use_id: `t-${subagentType}`, prompt: 'tarea', description: `Tarea de ${subagentType}`, subagentType,
+        provider: ENGINE, parentModel: 'claude-opus-5-5', background: false, fork: false,
+        ...(model !== undefined ? { model } : {}),
+      })
+    await lanzar('implementer')
+    await lanzar('ecc:code-reviewer')
+    await lanzar('general-purpose')
+    await lanzar('Explore')
+    await lanzar('implementer', 'opus')
+
+    // asignación, asignación en plugin, por defecto (opus), patrón, pedido explícito respetado
+    expect(pedidos).toEqual(['haiku', 'sonnet', 'opus', 'haiku', 'opus'])
+
+    const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+    expect(fuente).toContain('⚙ ajuste')
+    // la asignación mal escrita se avisa en el panel, no se aplica
+    expect(fuente).toContain('⚙ asignación ignorada: explorer=gpt')
+    await panel.unmount()
+    const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect((await term.find({ type: 'Text', text: /asignación ignorada: explorer=gpt/ }))?.text).toBeTruthy()
+    await term.unmount()
+  },
+)
+
+test('con las reglas apagadas no se toca ningún modelo', { options: { reglas_activas: false, asignaciones: 'explorer=opus' } }, async ($, on) => {
+  const pedidos: (string | undefined)[] = []
+  mock.clock(on, { now: 1 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.spawn', (_, e) => (pedidos.push(e.model), { model: 'claude-opus-5-5', agentId: `a${pedidos.length}` }))
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  for (const subagentType of ['Explore', 'explorer']) {
+    await $.agent.spawn({
+      tool_use_id: `t-${subagentType}`, prompt: 'tarea', description: 'x', subagentType,
+      provider: ENGINE, parentModel: 'claude-opus-5-5', background: false, fork: false,
+    })
+  }
+  expect(pedidos).toEqual([undefined, undefined])
+  const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(String((await panel.find({ type: 'Svg' }))?.props.source ?? '')).toContain('reglas apagadas')
+  await panel.unmount()
 })

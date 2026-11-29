@@ -2,9 +2,36 @@
   "name": "mapa-agentes",
   "version": "0.1.0",
   "description": "Panel lateral que dibuja en vivo cómo trabaja Claude Code: orquestador, herramientas, advisor y subagentes",
-  "author": { "name": "charlyrmz" },
+  "author": {
+    "name": "charlyrmz"
+  },
   "license": "MIT",
   "repository": "https://github.com/charlyrmz/agent-map-claude",
   "homepage": "https://github.com/charlyrmz/agent-map-claude",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "reglas_activas": {
+      "type": "boolean",
+      "title": "Reglas de modelo activas",
+      "description": "Si está apagado, el mod solo observa: no cambia el modelo de ningún subagente.",
+      "default": true
+    },
+    "asignaciones": {
+      "type": "string",
+      "title": "Asignaciones tipo=familia",
+      "description": "Modelo fijo por tipo de agente, separado por comas, con prioridad sobre los patrones. Ej.: implementer=haiku, ecc:code-reviewer=sonnet. Familias: opus, sonnet, haiku.",
+      "default": ""
+    },
+    "familia_por_defecto": {
+      "type": "string",
+      "title": "Familia por defecto",
+      "description": "Familia para los tipos que no coinciden con ningún patrón ni asignación.",
+      "options": [
+        "sonnet",
+        "opus",
+        "haiku"
+      ],
+      "default": "sonnet"
+    }
+  }
 }
