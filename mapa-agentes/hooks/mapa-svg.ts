@@ -1,4 +1,4 @@
-import type { Advisor, Agente, Entrada, Entrega, Familia, Orquestador, TipoAgente } from '../types'
+import type { Advisor, Agente, Agregado, Entrada, Entrega, Familia, Orquestador, TipoAgente } from '../types'
 import { familiaDeModelo, familiaDeRegla, modeloCorto } from './reglas'
 
 export type DatosMapa = {
@@ -12,6 +12,8 @@ export type DatosMapa = {
   ent: Entrega
   todos: boolean
   ahora: number
+  /** totales del proyecto guardados en `$.store`; null sin historial */
+  hist: Agregado | null
 }
 
 export const GENERICOS = ['Explore', 'Plan', 'general-purpose', 'claude-code-guide', 'web-fetch', 'statusline-setup', 'claude']
@@ -98,6 +100,13 @@ export const transcurrido = (ms: number) => {
 // cangrejo, que llega al 92 % de sus 3.2 s, nunca se vería.
 const fase = (ahora: number, dur: number) => ` begin="-${((ahora / 1000) % dur).toFixed(2)}s"`
 
+const dos = (n: number) => String(n).padStart(2, '0')
+/** 1764300000000 → "28/11/2025" */
+const fecha = (t: number) => {
+  const d = new Date(t)
+  return `${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()}`
+}
+
 // ---------------------------------------------------------------- cangrejo
 // Pixel art de 12×9 celdas. `cq` quieto (parpadea), `ct` trabajando (patas y
 // pinzas en movimiento), `cp` plano (sin animación; se envuelve para saltar).
@@ -158,7 +167,7 @@ const PASO_DISP = 4
 const escalon = (n: number, paso: number) => Math.ceil(n / paso) * paso
 
 export const construirMapa = (d: DatosMapa) => {
-  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora } = d
+  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist } = d
   const partes: string[] = []
   const P = (s: string) => partes.push(s)
 
@@ -373,9 +382,33 @@ export const construirMapa = (d: DatosMapa) => {
       : `${ent.tipo} ${ent.estado === 'completed' ? 'entregó' : ent.estado === 'failed' ? 'falló' : 'se detuvo'} · ${ent.duracion}s → ${modelo} revisa`,
     VW - 60, 10), { c: COLOR.texto, fs: 10 }))
 
-  // ---- línea lateral del advisor: "antes de terminar"
+  // ---- historial del proyecto (izquierda, bajo el advisor; alto fijo)
+  const IX = AX, IW = AW, IY = AY + AH + 24, IH = 172
+  P(caja(IX, IY, IW, IH, COLOR.dim))
+  P(txt(IX + 10, IY + 20, 'HISTORIAL · proyecto', { b: true, fs: 12 }))
+  if (hist === null) {
+    P(txt(IX + 10, IY + 37, 'sin historial aún', { c: COLOR.dim, fs: 10 }))
+    P(txt(IX + 10, IY + 52, 'se guarda al terminar', { c: COLOR.dim, fs: 10 }))
+    P(txt(IX + 10, IY + 67, 'cada turno', { c: COLOR.dim, fs: 10 }))
+  } else {
+    const fi = (y: number, s: string, o: { c?: string; b?: boolean } = {}) => P(txt(IX + 10, IY + y, cabe(s, IW - 20, 10), { fs: 10, ...o }))
+    fi(37, `sesiones ${hist.sesiones}`, { b: true })
+    fi(52, `llamadas (orq.) ${hist.llamadas}`)
+    fi(67, `${hist.porSesion} por sesión`, { c: COLOR.dim })
+    fi(82, `subagentes ${hist.subagentes}${hist.fallidos > 0 ? ` · ${hist.fallidos} fallaron` : ''}`)
+    fi(101, hist.topAgentes.length > 0 ? 'más usados' : 'sin subagentes aún', { c: COLOR.dim })
+    hist.topAgentes.forEach(([n, k], i) => {
+      const y = IY + 116 + i * 15
+      P(`<rect x="${IX + 12}" y="${y - 8}" width="8" height="8" fill="${colorFamilia(familiaDeRegla(n))}"/>`)
+      P(txt(IX + 26, y, cabe(n, IW - 70, 10), { fs: 10 }))
+      P(txt(IX + IW - 10, y, `×${k}`, { fs: 10, a: 'end', c: COLOR.haiku }))
+    })
+    if (hist.desde !== null) fi(IH - 10, `desde ${fecha(hist.desde)}`, { c: COLOR.dim })
+  }
+
+  // ---- línea lateral del advisor: "antes de terminar" (pasa bajo el historial)
   const ladoX = AX + 24
-  P(`<line x1="${ladoX}" y1="${AY + AH}" x2="${ladoX}" y2="${VY + VH / 2}" stroke="${COLOR.adv}" stroke-width="1.2" stroke-dasharray="2 4" opacity="0.55"/>`)
+  P(`<line x1="${ladoX}" y1="${IY + IH}" x2="${ladoX}" y2="${VY + VH / 2}" stroke="${COLOR.adv}" stroke-width="1.2" stroke-dasharray="2 4" opacity="0.55"/>`)
   P(enlace(ladoX, VY + VH / 2, VX - 2, VY + VH / 2, COLOR.adv, false, ahora))
   P(txt(ladoX + 8, VY + VH / 2 - 6, '◆ antes de terminar', { c: COLOR.adv, fs: 10 }))
 

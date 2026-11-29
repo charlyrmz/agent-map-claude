@@ -26,7 +26,9 @@ flowchart LR
     M[Motor de Claude Code] -- eventos --> H[hooks<br/>register.tsx]
     H -- agent.spawn --> R[reglas.ts<br/>elige el modelo]
     R -- modelo --> M
-    H -- update --> S[(estado de la sesión<br/>9 átomos)]
+    H -- update --> S[(estado de la sesión<br/>12 átomos)]
+    H -- upsert por turno --> D[($.store<br/>historial por proyecto)]
+    D -- totales --> S
     S -- read --> U[ui.render del panel]
     U -- escritorio --> V[mapa-svg.ts<br/>SVG animado]
     U -- terminal --> T[versión de texto]
@@ -48,8 +50,9 @@ panel se vuelve a dibujar cada vez que cambia un valor que leyó.
     │   ├── register.tsx             # hooks de eventos, reglas al lanzar y dibujo del panel
     │   ├── reglas.ts                # tipo de agente → familia de modelo; nombres cortos
     │   ├── mapa-svg.ts              # construye el mapa SVG y el cangrejo en pixel art
+    │   ├── historial.ts             # historial por proyecto: validar, upsert, retención, agregados
     │   └── mapa.test.tsx            # pruebas con el motor real (claude plugin test)
-    └── types/index.d.ts             # contrato del estado: los 9 valores del panel
+    └── types/index.d.ts             # contrato del estado y del historial guardado
 ```
 
 ## Fuente de datos
@@ -149,6 +152,30 @@ El mod lee la hora con `$.clock.now()` en lugar de `Date.now()`, para que las pr
 controlen: con `mock.clock`, una prueba avanza 42 s y luego 33 s y la tarjeta muestra
 `42s` y `1m 15s` sin ningún otro evento; con el reloj desactivado, la prueba falla.
 
+### El historial guarda ejecuciones y agrega al leer
+
+El panel muestra los totales del proyecto entre sesiones (sesiones, llamadas del
+orquestador, subagentes más usados). Se guardan en `$.store`, un archivo JSON local del
+plugin con un tope de 4 MiB, con estas decisiones:
+
+| Decisión | Por qué |
+|---|---|
+| Grano: una **ejecución** del proceso (`sessionId:inicio`), no una sesión | `claude --resume` repite el `sessionId` con los contadores en cero: con la sesión como clave, la reanudación sobrescribiría lo anterior con números menores |
+| Clave `historial:<ruta normalizada>` | el store es global al plugin; en Windows `D:\X` y `d:/x` son la misma carpeta |
+| Upsert idempotente al terminar cada turno, al entregar un agente y al cerrar | si el proceso muere se pierde a lo sumo el turno en curso; guardar dos veces no duplica |
+| Guardados en fila | un turno que termina y un agente que entrega leerían el mismo valor y el último en escribir podría llevar datos viejos |
+| Se guarda el detalle y se agrega al leer | otra métrica sale de los mismos datos, sin migrar nada |
+| Versión del esquema (`v: 1`) y validación por entrada | una entrada mal formada se descarta sola, sin bloquear el historial |
+| Retención: 50 ejecuciones por proyecto y 30 proyectos (índice global) | unos 1.5 MB en el peor caso, lejos del tope; un `set` rechazado se anota en el registro en vez de perderse en silencio |
+| Solo conteos | ni prompts, ni descripciones, ni resultados en un archivo que no se borra |
+
+`/clear` y una reanudación dentro del proceso cambian el `sessionId` sin `session.start`:
+el hook de `session.end` guarda, cierra la ejecución y pone los contadores en cero. Las
+corridas con `claude -p` no se guardan. Una revisión independiente (agente `reviewer`)
+encontró cuatro de estos casos antes del commit, y cada uno tiene su prueba: una entrega
+fallida y un fin de turno a la vez no se pisan, lo posterior a `/clear` es otra ejecución
+(la prueba falla si se quita el reinicio) y una corrida con `-p` no escribe nada.
+
 ### Un observador nunca debe romper la sesión
 
 Los hooks de `tool.call`, `agent.spawn` y `agent.report` pueden bloquear lo que observan
@@ -223,9 +250,10 @@ test mapa-agentes`). No usa secretos.
 
 ## Próximos pasos
 
-- Guardar los totales por proyecto en `$.store` para ver el historial entre sesiones.
 - Reglas de modelo configurables desde el menú de ajustes (`userConfig`).
 - Probar la sección del advisor con un advisor configurado.
+- Historial: usar la raíz del repositorio como proyecto en lugar del cwd exacto, y una
+  clave por ejecución para que dos ventanas en el mismo proyecto no compartan escritura.
 
 ## Cómo se construyó
 

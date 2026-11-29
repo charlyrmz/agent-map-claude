@@ -4,12 +4,16 @@ import type { EngineInterface, Register, RenderChildren, Timer } from 'claude-co
 import type {
   Advisor,
   Agente,
+  Agregado,
+  Ejecucion,
   Entrada,
   Entrega,
   OrigenModelo,
   Orquestador,
+  ResumenEjecucion,
   TipoAgente,
 } from '../types'
+import { CLAVE_INDICE, agregar, claveProyecto, leerHistorial, leerIndice, registrarEnIndice, upsert } from './historial'
 import { COLOR, colorFamilia, construirMapa, favoritos, transcurrido } from './mapa-svg'
 import { familiaDeModelo, familiaDeRegla, modeloCorto } from './reglas'
 
@@ -37,6 +41,13 @@ const advisor = atom({ plugin: 'mapa-agentes', key: 'advisor' } as const, { cons
 const registro = atom({ plugin: 'mapa-agentes', key: 'registro' } as const, [] as Entrada[], { shape: 'reg-2' })
 const entrega = atom({ plugin: 'mapa-agentes', key: 'entrega' } as const, null as Entrega, { shape: 'ent-2' })
 const verTodos = atom({ plugin: 'mapa-agentes', key: 'verTodos' } as const, false, { shape: 'ver-1' })
+// Si cambia el `shape` de un contador que se guarda en el historial (herramientas,
+// invocaciones, fallidos, advisor), cambia también el de `ejecucion`: si no, la misma
+// ejecución se guardaría con contadores en cero y pisaría lo ya guardado.
+const ejecucion = atom({ plugin: 'mapa-agentes', key: 'ejecucion' } as const, null as Ejecucion, { shape: 'ejec-2' })
+/** contador propio: la lista de agentes se recorta a 40 y contarlos ahí podría bajar */
+const fallidos = atom({ plugin: 'mapa-agentes', key: 'fallidos' } as const, 0, { shape: 'fall-1' })
+const historial = atom({ plugin: 'mapa-agentes', key: 'historial' } as const, null as Agregado | null, { shape: 'hist-1' })
 
 const hora = (t: number) => {
   const d = new Date(t)
@@ -83,6 +94,61 @@ const medirContexto = async ($: EngineInterface) => {
 // recarga en caliente detiene `every` y vuelve a poner esta variable en null.
 let reloj: Timer | null = null
 
+// ---------------------------------------------------------------- historial
+/** La ejecución actual; si el mod se cargó a mitad de sesión, empieza ahora. */
+const ejecucionActual = async ($: EngineInterface) => {
+  const actual = await read($, ejecucion)
+  if (actual !== null) return actual
+  const sesion = await $.session.id()
+  const inicio = await $.clock.now()
+  const nueva = { id: `${sesion}:${inicio}`, sesion, inicio, interactiva: true }
+  await update($, ejecucion, () => nueva)
+  return nueva
+}
+
+// Los guardados van en fila: dos a la vez (un turno que termina y un agente que
+// entrega) leerían el mismo valor y el último en escribir podría llevar datos viejos.
+// Una recarga en caliente empieza con la fila vacía; un cruce entonces se repara solo en
+// el siguiente guardado, porque cada uno escribe el resumen completo.
+let cola: Promise<unknown> = Promise.resolve()
+const enFila = <T,>(fn: () => Promise<T>): Promise<T> => {
+  const p = cola.then(fn, fn)
+  cola = p.catch(() => undefined)
+  return p
+}
+
+/** Guarda el resumen de la ejecución actual (upsert idempotente) y recalcula los totales. */
+const guardarHistorial = ($: EngineInterface) =>
+  enFila(async () => {
+    const o = await read($, orq)
+    const cwd = o.cwd || (await $.session.cwd())
+    const ej = await ejecucionActual($)
+    if (!ej.interactiva) return
+    const resumen: ResumenEjecucion = {
+      sesion: ej.sesion,
+      inicio: ej.inicio,
+      fin: await $.clock.now(),
+      modelo: o.model,
+      herramientas: await read($, herramientas),
+      agentes: await read($, invocaciones),
+      fallidos: await read($, fallidos),
+      advisor: (await read($, advisor)).consultas,
+    }
+    const clave = claveProyecto(cwd)
+    const h = upsert(leerHistorial(await $.store.get(clave)), ej.id, resumen)
+    try {
+      await $.store.set(clave, h)
+      const { indice, borrar } = registrarEnIndice(leerIndice(await $.store.get(CLAVE_INDICE)), clave, resumen.fin)
+      await $.store.set(CLAVE_INDICE, indice)
+      for (const k of borrar) await $.store.delete(k)
+    } catch (err) {
+      // el store rechaza, p. ej., si pasa de 4 MiB: que se vea en el registro, no en silencio
+      $.ui.log(`mapa-agentes: no se pudo guardar el historial: ${String(err)}`)
+      throw err
+    }
+    await update($, historial, () => agregar(h))
+  })
+
 const estadoDeTarea = (s: string): Agente['estado'] =>
   s === 'running' || s === 'pending' ? 'en ejecución' : s === 'completed' ? 'completed' : s === 'failed' ? 'failed' : 'stopped'
 
@@ -118,6 +184,14 @@ export const register: Register = on => {
               })),
         )
       }
+    })
+    // aparte: si falla (p. ej. sin store), no impide lo anterior
+    await seguro(async () => {
+      const sesion = await $.session.id()
+      const inicio = await $.clock.now()
+      await update($, ejecucion, prev => prev ?? { id: `${sesion}:${inicio}`, sesion, inicio, interactiva: e.isInteractive })
+      const h = leerHistorial(await $.store.get(claveProyecto(e.cwd)))
+      await update($, historial, () => (Object.keys(h.ejecuciones).length > 0 ? agregar(h) : null))
     })
     void $.ui.open({ id: PANE, title: TITULO }).catch(() => undefined)
     return r
@@ -170,6 +244,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       await seguro(() => update($, orq, (o): Orquestador => ({ ...o, estado: 'en espera', herramientaActual: '' })))
       await seguro(() => medirContexto($))
+      await seguro(() => guardarHistorial($))
     }
     return r
   })
@@ -210,7 +285,7 @@ export const register: Register = on => {
     const agentId = e.agentId
     await seguro(async () => {
       if (agentId === undefined) {
-        await update($, herramientas, m => ({ ...m, [tool]: (m[tool] ?? 0) + 1 }))
+        await update($, herramientas, m => ({ ...m, [tool]: (Object.hasOwn(m, tool) ? m[tool] : 0) + 1 }))
         await update($, orq, (o): Orquestador => ({ ...o, estado: 'herramienta', herramientaActual: tool }))
       } else {
         await update($, agentes, list =>
@@ -287,7 +362,7 @@ export const register: Register = on => {
             },
           ].slice(-40),
         )
-        await update($, invocaciones, m => ({ ...m, [tipo]: (m[tipo] ?? 0) + 1 }))
+        await update($, invocaciones, m => ({ ...m, [tipo]: (Object.hasOwn(m, tipo) ? m[tipo] : 0) + 1 }))
         const detalle =
           origen === 'regla' ? `regla → ${modeloCorto(r.model)}` : origen === 'pedido' ? `pedido → ${modeloCorto(r.model)}` : origen === 'definido' ? `definido → ${modeloCorto(r.model)}` : modeloCorto(r.model)
         await anotar($, tipo, `lanzado · ${corto(e.description, 28)}`, detalle, origen === 'regla' ? 'regla' : 'agente')
@@ -316,7 +391,26 @@ export const register: Register = on => {
         e.status === 'completed' ? 'ok' : 'error',
       )
     })
+    if (e.status === 'failed') await seguro(() => update($, fallidos, n => n + 1))
+    await seguro(() => guardarHistorial($))
     return r
+  })
+
+  // Último guardado al cerrar. Con /clear o una reanudación el proceso sigue con otro
+  // sessionId y sin session.start: se cierra la ejecución y los contadores vuelven a
+  // cero, para que lo que siga cuente como una ejecución nueva y no se sume a esta.
+  on('session.end', async ($, e, next) => {
+    await seguro(() => guardarHistorial($))
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      await seguro(async () => {
+        await update($, ejecucion, () => null)
+        await update($, herramientas, () => ({}))
+        await update($, invocaciones, () => ({}))
+        await update($, fallidos, () => 0)
+        await update($, advisor, (): Advisor => ({ consultas: 0, ultima: null, pedidaPor: null, turnoConsulta: null }))
+      })
+    }
+    return next(e)
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -332,6 +426,7 @@ export const register: Register = on => {
     const reg = await read($, registro)
     const ent = await read($, entrega)
     const todos = await read($, verTodos)
+    const hist = await read($, historial)
     const ahora = await $.clock.now()
 
     if (reloj === null) {
@@ -352,7 +447,7 @@ export const register: Register = on => {
     // ---------- superficies con SVG: el mapa completo
     if (e.surface !== 'terminal' && 'Svg' in tabla && tabla.Svg) {
       const Svg = tabla.Svg
-      const mapa = construirMapa({ o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora })
+      const mapa = construirMapa({ o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist })
       const cols = e.props.bodyColumns ?? 80
       // el panel mide en celdas; a ~8px por celda, el mapa se ajusta a lo ancho
       const ancho = Math.min(mapa.ancho, Math.max(320, cols * 8))
@@ -435,6 +530,13 @@ export const register: Register = on => {
         ])}
         {seccion('reg', 'REGISTRO DE SESIÓN', COLOR.dim, '', [
           ...reg.slice(-8).map((r, i) => <Text key={`l-${i}`}>{`${hora(r.t)} ${corto(r.quien, 16).padEnd(16)} ${r.que} · ${r.detalle}`}</Text>),
+        ])}
+        {seccion('hist', 'HISTORIAL DEL PROYECTO', COLOR.dim, hist ? `${hist.sesiones} sesiones` : '', [
+          <Text key="h">
+            {hist
+              ? `${hist.llamadas} llamadas del orquestador · ${hist.porSesion}/sesión · ${hist.subagentes} subagentes · más usados: ${hist.topAgentes.map(([n, k]) => `${n} ×${k}`).join(', ') || '—'}`
+              : 'sin historial aún: se guarda al terminar cada turno'}
+          </Text>,
         ])}
         <Text dimColor>{`subagentes [${corriendo.length}/${totalInv}] · advisor [${adv.consultas > 0 ? 'esperando' : 'sin uso'}] · contexto [${o.contextoPct ?? '—'}%]`}</Text>
       </Box>

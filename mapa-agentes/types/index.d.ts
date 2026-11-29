@@ -49,6 +49,39 @@ export type Entrada = {
 
 export type Entrega = { tipo: string; descripcion: string; estado: string; t: number; duracion: number } | null
 
+/** Resumen de una ejecución del proceso, guardado en `$.store` (ver hooks/historial.ts). Solo conteos. */
+export type ResumenEjecucion = {
+  sesion: string
+  inicio: number
+  fin: number
+  modelo: string
+  herramientas: Record<string, number>
+  agentes: Record<string, number>
+  fallidos: number
+  advisor: number
+}
+
+/** Lo que se guarda por proyecto; `v` es la versión del esquema. */
+export type Historial = { v: number; ejecuciones: Record<string, ResumenEjecucion> }
+
+/** Totales del proyecto, calculados al leer. */
+export type Agregado = {
+  sesiones: number
+  ejecuciones: number
+  llamadas: number
+  porSesion: number
+  subagentes: number
+  fallidos: number
+  topAgentes: [string, number][]
+  desde: number | null
+}
+
+/**
+ * La ejecución del proceso actual: `id` = sessionId + hora de inicio. `interactiva` es
+ * false en `claude -p` y el SDK, que no se guardan en el historial.
+ */
+export type Ejecucion = { id: string; sesion: string; inicio: number; interactiva: boolean } | null
+
 declare module 'claude-code' {
   interface PluginState {
     'mapa-agentes': {
@@ -61,6 +94,9 @@ declare module 'claude-code' {
       registro: Shaped<Entrada[]>
       entrega: Shaped<Entrega>
       verTodos: Shaped<boolean>
+      ejecucion: Shaped<Ejecucion>
+      fallidos: Shaped<number>
+      historial: Shaped<Agregado | null>
     }
   }
 }

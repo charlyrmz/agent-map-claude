@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import type { Agente, Orquestador } from '../types'
+import type { Agente, Historial, Orquestador, ResumenEjecucion } from '../types'
+import { agregar, claveProyecto, leerHistorial, leerIndice, normalizarRuta, registrarEnIndice, upsert, vacio } from './historial'
 import { construirMapa, transcurrido } from './mapa-svg'
 import { familiaDeRegla } from './reglas'
 
@@ -128,7 +129,7 @@ test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', 
   }
   const ts = [{ name: 'explorer', description: '', source: 'user' }, { name: 'general-purpose', description: '', source: 'built-in' }]
   const base = {
-    o, herrs: {}, ts, inv: {}, ags: [] as Agente[], reg: [], ent: null, todos: false, ahora: 1000,
+    o, herrs: {}, ts, inv: {}, ags: [] as Agente[], reg: [], ent: null, todos: false, ahora: 1000, hist: null,
     adv: { consultas: 0, ultima: null, pedidaPor: null, turnoConsulta: null },
   }
   const agente = (id: string): Agente => ({
@@ -142,6 +143,10 @@ test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', 
     inv: { explorer: 4 },
     ags: [agente('a'), agente('b'), agente('c'), agente('d')],
     reg: Array.from({ length: 12 }, (_, i) => ({ t: i, quien: 'explorer', que: 'lanzado', detalle: 'haiku', tono: 'agente' as const })),
+    hist: {
+      sesiones: 9, ejecuciones: 12, llamadas: 900, porSesion: 100, subagentes: 30, fallidos: 2, desde: 0,
+      topAgentes: [['explorer', 20], ['reviewer', 6], ['implementer', 4]],
+    },
   }).alto
   expect(lleno).toBe(vacio)
 })
@@ -181,4 +186,154 @@ test('el tiempo de un agente en ejecución avanza solo', async ($, on) => {
   // las animaciones retoman su fase en lugar de reiniciarse
   expect(await fuente()).toMatch(/dur="1\.6s" begin="-\d+\.\d\ds"/)
   await panel.unmount()
+})
+
+// ---------------------------------------------------------------- historial
+const resumen = (sesion: string, fin: number, extra: Partial<ResumenEjecucion> = {}): ResumenEjecucion => ({
+  sesion, inicio: fin - 100, fin, modelo: 'claude-opus-5-5',
+  herramientas: { Bash: 2 }, agentes: { explorer: 1 }, fallidos: 0, advisor: 0, ...extra,
+})
+
+test('historial: rutas, validación, upsert idempotente, retención y agregados', () => {
+  expect(normalizarRuta('D:\\Workspace\\Proyecto\\')).toBe('d:/workspace/proyecto')
+  expect(claveProyecto('D:/workspace/proyecto')).toBe(claveProyecto('d:\\workspace\\proyecto'))
+  expect(normalizarRuta('/home/Carlos/x/')).toBe('/home/Carlos/x')
+
+  // una versión desconocida o basura cuentan como vacío
+  expect(leerHistorial(undefined)).toEqual(vacio())
+  expect(leerHistorial({ v: 99, ejecuciones: {} })).toEqual(vacio())
+  expect(leerHistorial('basura')).toEqual(vacio())
+
+  // guardar dos veces la misma ejecución no la duplica
+  let h: Historial = vacio()
+  h = upsert(h, 's1:0', resumen('s1', 10))
+  h = upsert(h, 's1:0', resumen('s1', 20, { herramientas: { Bash: 5 } }))
+  expect(Object.keys(h.ejecuciones)).toEqual(['s1:0'])
+  expect(h.ejecuciones['s1:0'].herramientas.Bash).toBe(5)
+
+  // una reanudación (misma sesión, otra ejecución) suma; las sesiones se cuentan distintas
+  h = upsert(h, 's1:500', resumen('s1', 600, { herramientas: { Read: 3 }, agentes: { reviewer: 2 } }))
+  h = upsert(h, 's2:900', resumen('s2', 1000, { fallidos: 1 }))
+  const a = agregar(h)
+  expect(a.sesiones).toBe(2)
+  expect(a.ejecuciones).toBe(3)
+  expect(a.llamadas).toBe(5 + 3 + 2)
+  expect(a.porSesion).toBe(5)
+  expect(a.subagentes).toBe(4)
+  expect(a.fallidos).toBe(1)
+  expect(a.topAgentes[0]).toEqual(['explorer', 2])
+
+  // una entrada mal formada se descarta sin perder las demás
+  const sucio = leerHistorial({ v: 1, ejecuciones: { ok: resumen('s1', 10), malo: { sesion: 's2' }, nan: { ...resumen('s3', 1), fin: 'ayer' } } })
+  expect(Object.keys(sucio.ejecuciones)).toEqual(['ok'])
+
+  // un nombre que existe en Object.prototype se cuenta como cualquier otro
+  expect(agregar(upsert(vacio(), 'x', resumen('s', 1, { agentes: { constructor: 2 } }))).topAgentes).toEqual([['constructor', 2]])
+
+  // índice global: con el tope, sobra el proyecto con la actividad más vieja
+  const { indice, borrar } = registrarEnIndice({ 'historial:a': 1, 'historial:b': 3 }, 'historial:c', 2, 2)
+  expect(indice).toEqual({ 'historial:b': 3, 'historial:c': 2 })
+  expect(borrar).toEqual(['historial:a'])
+  expect(leerIndice({ 'historial:a': 1, otra: 2, 'historial:b': 'x' })).toEqual({ 'historial:a': 1 })
+
+  // retención: quedan las más recientes por fin
+  let r: Historial = vacio()
+  for (let i = 0; i < 8; i++) r = upsert(r, `s${i}:0`, resumen(`s${i}`, i), 5)
+  expect(Object.keys(r.ejecuciones).sort()).toEqual(['s3:0', 's4:0', 's5:0', 's6:0', 's7:0'])
+})
+
+// De punta a punta: carga lo guardado en sesiones anteriores, guarda la ejecución al
+// terminar cada turno sin duplicarla y el panel muestra los totales del proyecto.
+test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => {
+  const clave = claveProyecto('D:/workspace/proyecto')
+  const previo: Historial = { v: 1, ejecuciones: { 's0:0': resumen('s0', 50, { herramientas: { Read: 10 }, agentes: { explorer: 2 } }) } }
+  // store en memoria propio (como el JSON del plugin) para poder inspeccionar lo guardado
+  const store: Record<string, unknown> = { [clave]: previo }
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', (_, e) => ((store[e.key] = JSON.parse(JSON.stringify(e.value))), { value: undefined }))
+  on('store.delete', (_, e) => (delete store[e.key], { value: undefined }))
+  const reloj = mock.clock(on, { now: 1_000_000 })
+  let sesionId = 's1'
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: sesionId }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1000, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+  on('turn.complete', () => ({ text: '' }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'a1' }))
+  on('agent.report', (_, e) => ({ text: e.text }))
+
+  await $.session.start({ cwd: 'D:\\workspace\\proyecto', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.tool.call({ tool: 'Bash', command: 'pwd' })
+  const turno = { answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' as const }
+  await $.turn.complete(turno)
+  await $.turn.complete({ ...turno, turnId: 't2' })
+
+  const guardado = leerHistorial(store[clave])
+  expect(Object.keys(guardado.ejecuciones).sort()).toEqual(['s0:0', 's1:1000000'])
+  expect(guardado.ejecuciones['s1:1000000'].herramientas).toEqual({ Bash: 2 })
+
+  const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+  expect(fuente).toContain('HISTORIAL · proyecto')
+  expect(fuente).toContain('sesiones 2')
+  expect(fuente).toContain('llamadas (orq.) 12')
+  expect(fuente).toContain('>explorer<')
+  await panel.unmount()
+
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await term.find({ type: 'Text', text: /12 llamadas del orquestador · 6\/sesión/ }))?.text).toBeTruthy()
+  await term.unmount()
+
+  // un agente que falla se cuenta; dos guardados a la vez (entrega y fin de turno) no se pisan
+  await $.agent.spawn({
+    tool_use_id: 't-1', prompt: 'tarea', description: 'buscar', subagentType: 'explorer',
+    provider: ENGINE, parentModel: 'claude-opus-5-5', background: false, fork: false,
+  })
+  await Promise.all([
+    $.agent.report({ agentId: 'a1', subagentType: 'explorer', provider: ENGINE, status: 'failed', text: 'x' }),
+    $.turn.complete({ ...turno, turnId: 't3' }),
+  ])
+  const tras = leerHistorial(store[clave]).ejecuciones['s1:1000000']
+  expect(tras.fallidos).toBe(1)
+  expect(tras.agentes).toEqual({ explorer: 1 })
+
+  // /clear: el proceso sigue con otra sesión y lo que siga es otra ejecución, sin sumarse
+  sesionId = 's2'
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
+  await reloj.advance(5000)
+  await $.tool.call({ tool: 'Read', file_path: '/b.txt' })
+  await $.turn.complete({ ...turno, turnId: 't4' })
+  const final = leerHistorial(store[clave])
+  expect(Object.keys(final.ejecuciones).sort()).toEqual(['s0:0', 's1:1000000', 's2:1005000'])
+  expect(final.ejecuciones['s1:1000000'].herramientas).toEqual({ Bash: 2 })
+  expect(final.ejecuciones['s2:1005000'].herramientas).toEqual({ Read: 1 })
+  expect(final.ejecuciones['s2:1005000'].fallidos).toBe(0)
+  expect(store['historial-indice']).toEqual({ [clave]: 1_005_000 })
+})
+
+test('una ejecución con -p no se guarda en el historial', async ($, on) => {
+  const store: Record<string, unknown> = {}
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', (_, e) => ((store[e.key] = e.value), { value: undefined }))
+  mock.clock(on, { now: 5 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 'p1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+  on('turn.complete', () => ({ text: '' }))
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: null, isInteractive: false })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  expect(Object.keys(store)).toEqual([])
 })
