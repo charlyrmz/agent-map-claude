@@ -83,8 +83,20 @@ const caja = (x: number, y: number, w: number, h: number, c: string, o: { glow?:
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${COLOR.caja}" stroke="${c}" stroke-width="${o.glow ? 1.6 : 1.2}"${o.dash ? ' stroke-dasharray="4 3"' : ''}${o.glow ? ' filter="url(#glow)"' : ''}/>`
 
 /** línea punteada; si está activa, los puntos avanzan */
-const enlace = (x1: number, y1: number, x2: number, y2: number, c: string, activo: boolean, flecha = true) =>
-  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="1.4" stroke-dasharray="2 4"${flecha ? ' marker-end="url(#flecha)"' : ''} opacity="${activo ? 1 : 0.55}">${activo ? '<animate attributeName="stroke-dashoffset" from="12" to="0" dur="0.8s" repeatCount="indefinite"/>' : ''}</line>`
+const enlace = (x1: number, y1: number, x2: number, y2: number, c: string, activo: boolean, ahora = 0, flecha = true) =>
+  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="1.4" stroke-dasharray="2 4"${flecha ? ' marker-end="url(#flecha)"' : ''} opacity="${activo ? 1 : 0.55}">${activo ? `<animate attributeName="stroke-dashoffset" from="12" to="0" dur="0.8s"${fase(ahora, 0.8)} repeatCount="indefinite"/>` : ''}</line>`
+
+/** 42000 → "42s"; 75000 → "1m 15s" */
+export const transcurrido = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
+}
+
+// Cada actualización cambia la imagen y el SVG vuelve a empezar sus animaciones desde 0.
+// Con un `begin` negativo calculado desde la hora, cada animación retoma el punto en que
+// iba: sin esto, un redibujo por segundo cortaría la barra de 1.6 s y el parpadeo del
+// cangrejo, que llega al 92 % de sus 3.2 s, nunca se vería.
+const fase = (ahora: number, dur: number) => ` begin="-${((ahora / 1000) % dur).toFixed(2)}s"`
 
 // ---------------------------------------------------------------- cangrejo
 // Pixel art de 12×9 celdas. `cq` quieto (parpadea), `ct` trabajando (patas y
@@ -102,23 +114,24 @@ const OJOS = '<g fill="#14161c"><rect x="4" y="3" width="1" height="1.02"/><rect
 const PATAS_A = ['..#....#....', '.#....#.....']
 const PATAS_B = ['....#....#..', '.....#....#.']
 
-const simbolos = () => `
+const simbolos = (ahora: number) => `
 <symbol id="cq" viewBox="0 0 12 9"><g fill="currentColor">${celdas(PINZAS)}${celdas(CUERPO, 2)}${celdas(PATAS_A, 6)}${celdas(PATAS_B, 6)}</g>
   <g fill="#14161c"><rect x="4" y="3" width="1" height="1.02"/><rect x="7" y="3" width="1" height="1.02"/>
-  <animate attributeName="opacity" values="1;1;0;1" keyTimes="0;0.92;0.96;1" dur="3.2s" repeatCount="indefinite"/></g></symbol>
-<symbol id="ct" viewBox="0 0 12 9"><g fill="currentColor"><g>${celdas(PINZAS)}<animateTransform attributeName="transform" type="translate" values="0 0;0 -0.6;0 0" dur="0.5s" repeatCount="indefinite"/></g>${celdas(CUERPO, 2)}
-  <g>${celdas(PATAS_A, 6)}<animate attributeName="opacity" values="1;0;1" dur="0.36s" repeatCount="indefinite"/></g>
-  <g opacity="0">${celdas(PATAS_B, 6)}<animate attributeName="opacity" values="0;1;0" dur="0.36s" repeatCount="indefinite"/></g></g>${OJOS}</symbol>
+  <animate attributeName="opacity" values="1;1;0;1" keyTimes="0;0.92;0.96;1" dur="3.2s"${fase(ahora, 3.2)} repeatCount="indefinite"/></g></symbol>
+<symbol id="ct" viewBox="0 0 12 9"><g fill="currentColor"><g>${celdas(PINZAS)}<animateTransform attributeName="transform" type="translate" values="0 0;0 -0.6;0 0" dur="0.5s"${fase(ahora, 0.5)} repeatCount="indefinite"/></g>${celdas(CUERPO, 2)}
+  <g>${celdas(PATAS_A, 6)}<animate attributeName="opacity" values="1;0;1" dur="0.36s"${fase(ahora, 0.36)} repeatCount="indefinite"/></g>
+  <g opacity="0">${celdas(PATAS_B, 6)}<animate attributeName="opacity" values="0;1;0" dur="0.36s"${fase(ahora, 0.36)} repeatCount="indefinite"/></g></g>${OJOS}</symbol>
 <symbol id="cp" viewBox="0 0 12 9"><g fill="currentColor">${celdas(PINZAS)}${celdas(CUERPO, 2)}${celdas(PATAS_A, 6)}${celdas(PATAS_B, 6)}</g>${OJOS}</symbol>`
 
 type Pose = 'quieto' | 'trabajando' | 'salta' | 'plano'
 
-const cangrejo = (x: number, y: number, ancho: number, color: string, pose: Pose) => {
+/** `desde`: cuándo empezó el salto, para que un redibujo no lo reinicie */
+const cangrejo = (x: number, y: number, ancho: number, color: string, pose: Pose, ahora = 0, desde = 0) => {
   const alto = (ancho * 9) / 12
   const id = pose === 'quieto' ? 'cq' : pose === 'trabajando' ? 'ct' : 'cp'
   const use = `<use href="#${id}" width="${ancho}" height="${alto}" style="color:${color}"/>`
   if (pose !== 'salta') return `<g transform="translate(${x},${y})">${use}</g>`
-  return `<g transform="translate(${x},${y})"><g><animateTransform attributeName="transform" type="translate" values="0 0;0 -${Math.round(ancho / 4)};0 0" dur="0.45s" repeatCount="5"/>${use}</g></g>`
+  return `<g transform="translate(${x},${y})"><g><animateTransform attributeName="transform" type="translate" values="0 0;0 -${Math.round(ancho / 4)};0 0" dur="0.45s" begin="-${(Math.max(0, ahora - desde) / 1000).toFixed(2)}s" repeatCount="5"/>${use}</g></g>`
 }
 
 const barraEsfuerzo = (x: number, y: number, effort: string) => {
@@ -128,11 +141,11 @@ const barraEsfuerzo = (x: number, y: number, effort: string) => {
   return s
 }
 
-const barraProgreso = (x: number, y: number, w: number, c: string, valor: number | null) => {
+const barraProgreso = (x: number, y: number, w: number, c: string, valor: number | null, ahora = 0) => {
   const pista = `<rect x="${x}" y="${y}" width="${w}" height="6" fill="${COLOR.borde}"/>`
   if (valor !== null) return `${pista}<rect x="${x}" y="${y}" width="${Math.max(2, w * Math.min(1, valor))}" height="6" fill="${c}"/>`
   const seg = Math.round(w * 0.35)
-  return `${pista}<rect x="${x}" y="${y}" width="${seg}" height="6" fill="${c}"><animate attributeName="x" values="${x};${x + w - seg};${x}" dur="1.6s" repeatCount="indefinite"/></rect>`
+  return `${pista}<rect x="${x}" y="${y}" width="${seg}" height="6" fill="${c}"><animate attributeName="x" values="${x};${x + w - seg};${x}" dur="1.6s"${fase(ahora, 1.6)} repeatCount="indefinite"/></rect>`
 }
 
 // ---------------------------------------------------------------- mapa
@@ -219,7 +232,7 @@ export const construirMapa = (d: DatosMapa) => {
   linea('de rutina', COLOR.dim)
   ay += 4
   if (advAhora) {
-    advL.push(`<rect x="${AX + 4}" y="${ay - 11}" width="${AW - 8}" height="16" fill="${COLOR.adv}" opacity="0.25"><animate attributeName="opacity" values="0.15;0.4;0.15" dur="1.2s" repeatCount="indefinite"/></rect>`)
+    advL.push(`<rect x="${AX + 4}" y="${ay - 11}" width="${AW - 8}" height="16" fill="${COLOR.adv}" opacity="0.25"><animate attributeName="opacity" values="0.15;0.4;0.15" dur="1.2s"${fase(ahora, 1.2)} repeatCount="indefinite"/></rect>`)
     linea('◆ consultado ahora', COLOR.adv, 10, true)
     ay += 2
   }
@@ -229,12 +242,12 @@ export const construirMapa = (d: DatosMapa) => {
   const AH = ay - AY + 2
   P(caja(AX, AY, AW, AH, COLOR.adv, { glow: advAhora }))
   advL.forEach(P)
-  P(enlace(AX + AW, OY + 50, OX - 2, OY + 50, COLOR.adv, advAhora))
+  P(enlace(AX + AW, OY + 50, OX - 2, OY + 50, COLOR.adv, advAhora, ahora))
 
   // ---- herramientas
   const HX = 210, HW = 460
   const HY = OY + OH + 24
-  P(enlace(OX + OW / 2, OY + OH, OX + OW / 2, HY - 2, cOrq, activo))
+  P(enlace(OX + OW / 2, OY + OH, OX + OW / 2, HY - 2, cOrq, activo, ahora))
   const totalHerr = Object.values(herrs).reduce((s, n) => s + n, 0)
   const top = Object.entries(herrs).sort((a, b) => b[1] - a[1]).slice(0, FILAS_HERR)
   const maxH = top[0]?.[1] ?? 1
@@ -258,7 +271,7 @@ export const construirMapa = (d: DatosMapa) => {
   // ---- agentes disponibles
   const DX = HX, DW = HW
   const DY = HY + HH + 24
-  P(enlace(DX + DW / 2, HY + HH, DX + DW / 2, DY - 2, COLOR.haiku, corriendo.length > 0))
+  P(enlace(DX + DW / 2, HY + HH, DX + DW / 2, DY - 2, COLOR.haiku, corriendo.length > 0, ahora))
   const invocados = Object.keys(inv)
   const nombres = todos
     ? ts.map(t => t.name)
@@ -308,7 +321,7 @@ export const construirMapa = (d: DatosMapa) => {
   // ---- agentes en ejecución (cuadrícula de 3)
   const EX = HX, EW = HW
   const EY = DY + DH + 24
-  P(enlace(EX + EW / 2, DY + DH, EX + EW / 2, EY - 2, COLOR.haiku, corriendo.length > 0))
+  P(enlace(EX + EW / 2, DY + DH, EX + EW / 2, EY - 2, COLOR.haiku, corriendo.length > 0, ahora))
   const tarjetas = [...corriendo, ...recientes]
   const CW = 146, CH = 98, GAP = 8
   // siempre caben 6 tarjetas (2 filas); solo crece con más de 6 agentes a la vez
@@ -333,11 +346,12 @@ export const construirMapa = (d: DatosMapa) => {
     const origen = a.origen === 'regla' ? '✓ regla' : a.origen === 'pedido' ? '✎ pedido' : a.origen === 'definido' ? '◆ definido' : 'heredado'
     const cOrigen = a.origen === 'pedido' ? COLOR.amarillo : a.origen === 'regla' ? COLOR.ok : a.origen === 'definido' ? COLOR.texto : COLOR.dim
     P(txt(cx + CW - 7, cy + 13, origen, { c: cOrigen, fs: 9, a: 'end' }))
-    P(cangrejo(cx + 8, cy + 22, 26, cm, vivo ? 'trabajando' : reciente && a.estado === 'completed' ? 'salta' : 'plano'))
+    P(cangrejo(cx + 8, cy + 22, 26, cm, vivo ? 'trabajando' : reciente && a.estado === 'completed' ? 'salta' : 'plano', ahora, a.fin ?? 0))
     const nombre = a.tipo.includes(':') ? a.tipo.slice(a.tipo.indexOf(':') + 1) : a.tipo
     P(txt(cx + 40, cy + 30, cabe(nombre, CW - 46, 10), { b: true, fs: 10 }))
-    P(txt(cx + 40, cy + 44, cabe(modeloCorto(a.model), CW - 46, 9), { c: cm, fs: 9 }))
-    P(barraProgreso(cx + 8, cy + 56, CW - 16, vivo ? cm : cb, vivo ? null : 1))
+    const modeloTarjeta = vivo ? `${modeloCorto(a.model)} · ${transcurrido(ahora - a.inicio)}` : modeloCorto(a.model)
+    P(txt(cx + 40, cy + 44, cabe(modeloTarjeta, CW - 46, 9), { c: cm, fs: 9 }))
+    P(barraProgreso(cx + 8, cy + 56, CW - 16, vivo ? cm : cb, vivo ? null : 1, ahora))
     P(txt(cx + 8, cy + 76, cabe(a.descripcion, CW - 16, 9), { c: COLOR.dim, fs: 9 }))
     const dur = a.fin !== null ? ` · ${Math.max(1, Math.round((a.fin - a.inicio) / 1000))}s` : ''
     const estado = vivo
@@ -349,9 +363,9 @@ export const construirMapa = (d: DatosMapa) => {
   // ---- de vuelta al orquestador
   const VW = 300, VX = EX + (EW - VW) / 2, VY = EY + EH + 24, VH = 46
   const entregaReciente = ent !== null && ahora - ent.t < 8000
-  P(enlace(EX + EW / 2, EY + EH, EX + EW / 2, VY - 2, COLOR.ok, entregaReciente))
+  P(enlace(EX + EW / 2, EY + EH, EX + EW / 2, VY - 2, COLOR.ok, entregaReciente, ahora))
   P(caja(VX, VY, VW, VH, cOrq, { glow: entregaReciente }))
-  P(cangrejo(VX + 10, VY + 10, 32, cOrq, entregaReciente ? 'salta' : 'quieto'))
+  P(cangrejo(VX + 10, VY + 10, 32, cOrq, entregaReciente ? 'salta' : 'quieto', ahora, ent?.t ?? 0))
   P(txt(VX + 52, VY + 19, 'de vuelta al orquestador', { c: cOrq, b: true }))
   P(txt(VX + 52, VY + 35, cabe(
     ent === null
@@ -362,7 +376,7 @@ export const construirMapa = (d: DatosMapa) => {
   // ---- línea lateral del advisor: "antes de terminar"
   const ladoX = AX + 24
   P(`<line x1="${ladoX}" y1="${AY + AH}" x2="${ladoX}" y2="${VY + VH / 2}" stroke="${COLOR.adv}" stroke-width="1.2" stroke-dasharray="2 4" opacity="0.55"/>`)
-  P(enlace(ladoX, VY + VH / 2, VX - 2, VY + VH / 2, COLOR.adv, false))
+  P(enlace(ladoX, VY + VH / 2, VX - 2, VY + VH / 2, COLOR.adv, false, ahora))
   P(txt(ladoX + 8, VY + VH / 2 - 6, '◆ antes de terminar', { c: COLOR.adv, fs: 10 }))
 
   // ---- registro de sesión
@@ -401,7 +415,7 @@ export const construirMapa = (d: DatosMapa) => {
   <pattern id="rejilla" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#ffffff" stroke-opacity="0.035"/></pattern>
   <marker id="flecha" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#9aa1ad"/></marker>
   <filter id="glow" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-  ${simbolos()}
+  ${simbolos(ahora)}
 </defs>
 <rect width="${W}" height="${H}" fill="${COLOR.fondo}"/><rect width="${W}" height="${H}" fill="url(#rejilla)"/>
 ${partes.join('\n')}

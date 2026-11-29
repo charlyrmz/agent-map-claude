@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderChildren } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren, Timer } from 'claude-code'
 
 import type {
   Advisor,
@@ -10,7 +10,7 @@ import type {
   Orquestador,
   TipoAgente,
 } from '../types'
-import { COLOR, colorFamilia, construirMapa, favoritos } from './mapa-svg'
+import { COLOR, colorFamilia, construirMapa, favoritos, transcurrido } from './mapa-svg'
 import { familiaDeModelo, familiaDeRegla, modeloCorto } from './reglas'
 
 const PANE = 'mapa-agentes'
@@ -55,8 +55,10 @@ const seguro = async (fn: () => Promise<unknown>) => {
   }
 }
 
-const anotar = ($: EngineInterface, quien: string, que: string, detalle: string, tono: Entrada['tono']) =>
-  update($, registro, list => [...(list ?? []), { t: Date.now(), quien, que, detalle, tono }].slice(-60))
+const anotar = async ($: EngineInterface, quien: string, que: string, detalle: string, tono: Entrada['tono']) => {
+  const t = await $.clock.now()
+  await update($, registro, list => [...(list ?? []), { t, quien, que, detalle, tono }].slice(-60))
+}
 
 /** "mcp__Claude_Browser__browser_batch" → "browser_batch" */
 const nombreHerramienta = (t: string) => (t.startsWith('mcp__') ? t.slice(t.lastIndexOf('__') + 2) || t : t)
@@ -75,6 +77,11 @@ const medirContexto = async ($: EngineInterface) => {
   if (pct === null) return
   await update($, orq, (o): Orquestador => ({ ...o, contextoPct: pct, contextoTokens: u.context.tokens ?? o.contextoTokens, ventana: u.context.window }))
 }
+
+// Reloj del panel: cada segundo, si hay agentes en ejecución, vuelve a dibujarlo para
+// que su tiempo avance. Se arranca en el primer dibujo de cada carga del módulo: una
+// recarga en caliente detiene `every` y vuelve a poner esta variable en null.
+let reloj: Timer | null = null
 
 const estadoDeTarea = (s: string): Agente['estado'] =>
   s === 'running' || s === 'pending' ? 'en ejecución' : s === 'completed' ? 'completed' : s === 'failed' ? 'failed' : 'stopped'
@@ -184,9 +191,10 @@ export const register: Register = on => {
       const principal = e.agentId === undefined
       await seguro(async () => {
         const o = await read($, orq)
+        const t = await $.clock.now()
         await update($, advisor, (a): Advisor => ({
           consultas: a.consultas + usos.length,
-          ultima: Date.now(),
+          ultima: t,
           pedidaPor: principal ? 'principal' : 'subagente',
           turnoConsulta: o.turnos,
         }))
@@ -260,6 +268,7 @@ export const register: Register = on => {
     if (r.deny === undefined && r.agentId) {
       const id = r.agentId
       await seguro(async () => {
+        const inicio = await $.clock.now()
         await update($, agentes, list =>
           [
             ...list.filter(a => a.id !== id),
@@ -270,7 +279,7 @@ export const register: Register = on => {
               model: r.model,
               origen,
               estado: 'en ejecución' as const,
-              inicio: Date.now(),
+              inicio,
               fin: null,
               herramientas: 0,
               ultimaHerramienta: '',
@@ -290,7 +299,7 @@ export const register: Register = on => {
   on('agent.report', async ($, e, next) => {
     const r = await next(e)
     await seguro(async () => {
-      const ahora = Date.now()
+      const ahora = await $.clock.now()
       const list = await read($, agentes)
       const previo = list.find(a => a.id === e.agentId)
       const tipo = previo?.tipo ?? e.subagentType
@@ -323,6 +332,16 @@ export const register: Register = on => {
     const reg = await read($, registro)
     const ent = await read($, entrega)
     const todos = await read($, verTodos)
+    const ahora = await $.clock.now()
+
+    if (reloj === null) {
+      reloj = $.clock.every(1000, () => {
+        void seguro(async () => {
+          const lista = await read($, agentes)
+          if (lista.some(a => a.estado === 'en ejecución')) $.ui.invalidate('ui.render')
+        })
+      })
+    }
 
     const boton = (
       <Button key="ver-todos" plain onPress={() => update($, verTodos, v => !v)}>
@@ -333,7 +352,7 @@ export const register: Register = on => {
     // ---------- superficies con SVG: el mapa completo
     if (e.surface !== 'terminal' && 'Svg' in tabla && tabla.Svg) {
       const Svg = tabla.Svg
-      const mapa = construirMapa({ o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora: Date.now() })
+      const mapa = construirMapa({ o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora })
       const cols = e.props.bodyColumns ?? 80
       // el panel mide en celdas; a ~8px por celda, el mapa se ajusta a lo ancho
       const ancho = Math.min(mapa.ancho, Math.max(320, cols * 8))
@@ -376,7 +395,7 @@ export const register: Register = on => {
           <Text color={c}>■ </Text>
           <Text bold>{corto(a.tipo, 22)}</Text>
           <Text color={c}>{` ${modeloCorto(a.model)} · ${a.origen}`}</Text>
-          <Text dimColor>{vivo ? ` · ${a.ultimaHerramienta || 'trabajando'} · ${a.herramientas} herr.` : ` · ${fin}${dur}`}</Text>
+          <Text dimColor>{vivo ? ` · ${transcurrido(ahora - a.inicio)} · ${a.ultimaHerramienta || 'trabajando'} · ${a.herramientas} herr.` : ` · ${fin}${dur}`}</Text>
         </Text>
       )
     }

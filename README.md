@@ -128,6 +128,27 @@ registro; los tipos disponibles crecen de 4 en 4) para que el panel no salte de 
 durante la sesión: antes pasaba de 680 a 1042 px. Una prueba exige que el alto no cambie
 con herramientas, agentes ni registro nuevos.
 
+### El tiempo avanza con un reloj, y las animaciones retoman su fase
+
+Las tarjetas de los agentes en ejecución muestran su tiempo (`Haiku 5.5 · 42s`). Un
+`$.clock.every(1000, …)` vuelve a dibujar el panel cada segundo, solo si hay agentes en
+ejecución. El reloj arranca en el primer dibujo y no en `session.start`: una recarga en
+caliente detiene los `every` pero no repite `session.start`, así que el tiempo se
+congelaría tras guardar un cambio.
+
+Cada redibujo es una imagen nueva y el SVG reinicia sus animaciones desde 0: con un
+redibujo por segundo, la barra de 1.6 s nunca completaría su recorrido y el parpadeo del
+cangrejo (al 92 % de 3.2 s) nunca se vería. Cada animación lleva un `begin` negativo
+calculado con la hora, de modo que continúa en el punto en que iba:
+
+```ts
+const fase = (ahora: number, dur: number) => ` begin="-${((ahora / 1000) % dur).toFixed(2)}s"`
+```
+
+El mod lee la hora con `$.clock.now()` en lugar de `Date.now()`, para que las pruebas la
+controlen: con `mock.clock`, una prueba avanza 42 s y luego 33 s y la tarjeta muestra
+`42s` y `1m 15s` sin ningún otro evento; con el reloj desactivado, la prueba falla.
+
 ### Un observador nunca debe romper la sesión
 
 Los hooks de `tool.call`, `agent.spawn` y `agent.report` pueden bloquear lo que observan
@@ -203,7 +224,6 @@ test mapa-agentes`). No usa secretos.
 ## Próximos pasos
 
 - Guardar los totales por proyecto en `$.store` para ver el historial entre sesiones.
-- Tiempo transcurrido en vivo en las tarjetas con `$.clock.every`.
 - Reglas de modelo configurables desde el menú de ajustes (`userConfig`).
 - Probar la sección del advisor con un advisor configurado.
 

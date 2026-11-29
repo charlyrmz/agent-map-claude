@@ -1,7 +1,7 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import type { Agente, Orquestador } from '../types'
-import { construirMapa } from './mapa-svg'
+import { construirMapa, transcurrido } from './mapa-svg'
 import { familiaDeRegla } from './reglas'
 
 const PANE = {
@@ -42,6 +42,7 @@ test('las reglas asignan la familia por tipo', () => {
 })
 
 test('el mapa refleja reglas, herramientas, subagentes y entregas', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
   const modelosPedidos: (string | undefined)[] = []
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -143,4 +144,41 @@ test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', 
     reg: Array.from({ length: 12 }, (_, i) => ({ t: i, quien: 'explorer', que: 'lanzado', detalle: 'haiku', tono: 'agente' as const })),
   }).alto
   expect(lleno).toBe(vacio)
+})
+
+test('transcurrido muestra segundos y luego minutos', () => {
+  expect(transcurrido(0)).toBe('0s')
+  expect(transcurrido(42_900)).toBe('42s')
+  expect(transcurrido(75_000)).toBe('1m 15s')
+  expect(transcurrido(-5)).toBe('0s')
+})
+
+// El reloj del panel redibuja cada segundo mientras hay agentes en ejecución:
+// con el reloj simulado, el tiempo de la tarjeta avanza sin ningún otro evento.
+test('el tiempo de un agente en ejecución avanza solo', async ($, on) => {
+  const reloj = mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1000, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'a1' }))
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  await $.agent.spawn({
+    tool_use_id: 't-1', prompt: 'tarea', description: 'buscar', subagentType: 'explorer',
+    provider: ENGINE, parentModel: 'claude-opus-5-5', background: false, fork: false,
+  })
+
+  const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const fuente = async () => String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+  expect(await fuente()).toContain(' · 0s<')
+  await reloj.advance(42_000)
+  expect(await fuente()).toContain(' · 42s<')
+  await reloj.advance(33_000)
+  expect(await fuente()).toContain(' · 1m 15s<')
+  // las animaciones retoman su fase en lugar de reiniciarse
+  expect(await fuente()).toMatch(/dur="1\.6s" begin="-\d+\.\d\ds"/)
+  await panel.unmount()
 })
