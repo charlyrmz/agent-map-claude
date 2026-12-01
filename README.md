@@ -101,6 +101,18 @@ Prueba real con el motor (`mapa.test.tsx`): al lanzar `Explore` y `Plan` sin mod
 `general-purpose` pidiendo Haiku y `ecc:code-reviewer` (de un plugin) sin modelo, el motor
 recibió `['haiku', 'opus', 'haiku', undefined]`: el último queda en manos de su definición.
 
+Prueba real con un workflow (`claude -p --model haiku`, con `CLAUDE_CODE_WORKFLOWS=1`): un
+script con un solo `agent('Responde solo: hola', { subagentType: 'general-purpose' })`,
+corrido con y sin el mod. El modelo se lee en `workflow_progress[].model` del
+`--output-format stream-json`:
+
+| Corrida | Modelo del agente de workflow |
+|---|---|
+| Sin el mod (control) | `claude-haiku-5-5`: hereda el del orquestador |
+| Con el mod | `claude-sonnet-5-5`: la regla de `general-purpose` |
+
+Los teammates siguen el mismo camino según los tipos de la API, pero falta una prueba real.
+
 ### Por qué un hook, y no una regla `deny` ni `CLAUDE_CODE_SUBAGENT_MODEL`
 
 Hay otras dos formas de controlar el modelo de los subagentes. Las comparé leyendo cómo
