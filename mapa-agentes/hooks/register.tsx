@@ -15,7 +15,7 @@ import type {
 } from '../types'
 import { CLAVE_INDICE, agregar, claveProyecto, leerHistorial, leerIndice, registrarEnIndice, upsert } from './historial'
 import { COLOR, colorFamilia, construirMapa, favoritos, transcurrido } from './mapa-svg'
-import { avisoAjustes, familiaDeModelo, familiaPrevista, leerConfig, modeloCorto } from './reglas'
+import { avisoAjustes, familiaDeModelo, familiaNoRespetada, familiaPrevista, leerConfig, modeloCorto } from './reglas'
 
 const PANE = 'mapa-agentes'
 const TITULO = 'Mapa de agentes'
@@ -339,6 +339,12 @@ export const register: Register = (on, options) => {
       entrada = { ...e, model: prevista.familia }
     }
     const r = await next(entrada)
+    // Lo pedido no siempre gana: CLAUDE_CODE_SUBAGENT_MODEL_FORCE (que también activa una
+    // mezcla de modelos del motor), availableModels o el hook de otro plugin pueden dar otro
+    // modelo. Si salió otra familia que la pedida, la tarjeta no debe atribuirlo a la regla.
+    const pedido = origen === 'regla' || origen === 'ajuste' || origen === 'pedido' ? (entrada.model ?? '') : ''
+    const origenPedido = origen
+    if (r.deny === undefined && familiaNoRespetada(pedido, r.model)) origen = 'forzado'
     // una reanudación vuelve a poner en marcha la tarjeta existente
     if (r.deny === undefined && e.resume) {
       const id = r.agentId ?? e.resume.agentId
@@ -373,8 +379,14 @@ export const register: Register = (on, options) => {
           ].slice(-40),
         )
         await update($, invocaciones, m => ({ ...m, [tipo]: (Object.hasOwn(m, tipo) ? (m[tipo] ?? 0) : 0) + 1 }))
-        const detalle = origen === 'heredado' ? modeloCorto(r.model) : `${origen} → ${modeloCorto(r.model)}`
-        await anotar($, tipo, `lanzado · ${corto(e.description, 28)}`, detalle, origen === 'regla' || origen === 'ajuste' ? 'regla' : 'agente')
+        const detalle =
+          origen === 'forzado'
+            ? `${origenPedido} ${familiaDeModelo(pedido)} · salió ${modeloCorto(r.model)}`
+            : origen === 'heredado'
+              ? modeloCorto(r.model)
+              : `${origen} → ${modeloCorto(r.model)}`
+        const tono = origen === 'forzado' || origen === 'regla' || origen === 'ajuste' ? 'regla' : 'agente'
+        await anotar($, tipo, `lanzado · ${corto(e.description, 28)}`, detalle, tono)
       })
     }
     return r

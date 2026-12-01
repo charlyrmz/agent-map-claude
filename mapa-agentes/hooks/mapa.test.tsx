@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Agente, Historial, Orquestador, ResumenEjecucion } from '../types'
 import { agregar, claveProyecto, leerHistorial, leerIndice, normalizarRuta, registrarEnIndice, upsert, vacio } from './historial'
 import { construirMapa, transcurrido } from './mapa-svg'
-import { familiaDeRegla, familiaPrevista, leerConfig } from './reglas'
+import { familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
 
 const PANE = {
   plugin: 'mapa-agentes',
@@ -430,4 +430,59 @@ test('con las reglas apagadas no se toca ningún modelo', { options: { reglas_ac
   const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(String((await panel.find({ type: 'Svg' }))?.props.source ?? '')).toContain('reglas apagadas')
   await panel.unmount()
+})
+
+test('familiaNoRespetada solo afirma cuando ambas familias son conocidas', () => {
+  expect(familiaNoRespetada('opus', 'claude-haiku-5-5')).toBe(true)
+  expect(familiaNoRespetada('opus', 'claude-opus-5-5[1m]')).toBe(false)
+  expect(familiaNoRespetada('claude-sonnet-5-5', 'claude-sonnet-4-6')).toBe(false)
+  expect(familiaNoRespetada('inherit', 'claude-haiku-5-5')).toBe(false)
+  expect(familiaNoRespetada('', 'claude-haiku-5-5')).toBe(false)
+  expect(familiaNoRespetada('opus', 'gpt-x')).toBe(false)
+})
+
+// Con CLAUDE_CODE_SUBAGENT_MODEL_FORCE el motor descarta el modelo de la llamada (también
+// el que pone el mod) y usa el de la variable: aquí, un motor que siempre da Haiku.
+test('si sale otra familia que la pedida, la tarjeta dice forzado', { options: { asignaciones: 'implementer=opus' } }, async ($, on) => {
+  const pedidos: (string | undefined)[] = []
+  mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.spawn', (_, e) => (pedidos.push(e.model), { model: 'claude-haiku-5-5', agentId: `a${pedidos.length}` }))
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  const lanzar = (subagentType: string, model?: string) =>
+    $.agent.spawn({
+      tool_use_id: `t-${subagentType}-${model ?? ''}`, prompt: 'tarea', description: `Tarea de ${subagentType}`, subagentType,
+      provider: ENGINE, parentModel: 'claude-opus-5-5', background: false, fork: false,
+      ...(model !== undefined ? { model } : {}),
+    })
+  await lanzar('Plan') // regla opus → haiku: forzado
+  await lanzar('Explore') // regla haiku → haiku: respetada
+  await lanzar('general-purpose', 'opus') // pedido opus → haiku: forzado
+  await lanzar('general-purpose', 'inherit') // no hay familia que comparar: pedido
+  await lanzar('ecc:code-reviewer') // de plugin, sin familia pedida: definido
+  await lanzar('implementer') // ajuste opus → haiku: forzado
+
+  expect(pedidos).toEqual(['opus', 'haiku', 'opus', 'inherit', undefined, 'opus'])
+
+  const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+  expect(fuente.match(/⛓ forzado/g)?.length).toBe(3)
+  expect(fuente).toContain('✓ regla')
+  expect(fuente).toContain('✎ pedido')
+  expect(fuente).toContain('◆ definido')
+  expect(fuente).toContain('regla opus · salió Haiku 5.5')
+  expect(fuente).toContain('pedido opus · salió Haiku 5.5')
+  expect(fuente).toContain('ajuste opus · salió Haiku 5.5')
+  await panel.unmount()
+
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await term.find({ type: 'Text', text: /Haiku 5\.5 · forzado/ }))?.text).toBeTruthy()
+  await term.unmount()
 })

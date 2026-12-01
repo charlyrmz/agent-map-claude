@@ -14,8 +14,11 @@ export type Orquestador = {
 
 export type TipoAgente = { name: string; description: string; source: string }
 
-/** De dónde salió el modelo de un subagente. */
-export type OrigenModelo = 'regla' | 'ajuste' | 'pedido' | 'definido' | 'heredado'
+/**
+ * De dónde salió el modelo de un subagente. `forzado`: se pidió una familia (regla,
+ * ajuste o pedido) y el motor resolvió otra, p. ej. por CLAUDE_CODE_SUBAGENT_MODEL_FORCE.
+ */
+export type OrigenModelo = 'regla' | 'ajuste' | 'pedido' | 'definido' | 'heredado' | 'forzado'
 
 export type Agente = {
   id: string

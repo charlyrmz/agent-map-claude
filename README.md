@@ -100,6 +100,48 @@ Prueba real con el motor (`mapa.test.tsx`): al lanzar `Explore` y `Plan` sin mod
 `general-purpose` pidiendo Haiku y `ecc:code-reviewer` (de un plugin) sin modelo, el motor
 recibió `['haiku', 'opus', 'haiku', undefined]`: el último queda en manos de su definición.
 
+### Por qué un hook, y no una regla `deny` ni `CLAUDE_CODE_SUBAGENT_MODEL`
+
+Hay otras dos formas de controlar el modelo de los subagentes. Las comparé leyendo cómo
+resuelve el modelo el binario de Claude Code (2.1.330), a partir de un comentario que
+recibí al publicar el mod. El motor sigue este orden:
+
+| Prioridad | Fuente | Ejemplo |
+|---|---|---|
+| 1 | el modelo de la llamada | `Agent(..., model: "haiku")`; aquí escribe el hook del mod |
+| 2 | el `model:` del frontmatter del agente | `model: opus` en `~/.claude/agents/reviewer.md` |
+| 3 | `CLAUDE_CODE_SUBAGENT_MODEL` | `haiku` |
+| 4 | el modelo de la sesión | se hereda |
+
+Con `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` el motor descarta las fuentes 1 y 2 y gana la
+variable de entorno; si la variable no está definida, todos heredan el modelo de la
+sesión. Solo sobrevive un `inherit` pedido en la llamada. La activa la persona, o el
+propio motor al usar una mezcla de modelos (un modelo que dirige y otro para los
+subagentes).
+
+| Opción | Qué logra | Límite |
+|---|---|---|
+| Regla `deny Agent(model:opus)` | bloquea la llamada que pide Opus | solo ve el parámetro de la llamada: un agente con `model: opus` en su definición corre en Opus igual (lo probó quien comentó; cuadra con el orden de arriba) |
+| `CLAUDE_CODE_SUBAGENT_MODEL` + `_FORCE=1` | fija un único modelo para todos los subagentes | un solo modelo, sin reparto por tipo; los forks siguen en el modelo de la sesión |
+| Hook `agent.spawn` (este mod) | una familia por tipo de agente, visible en el panel | lo anula `_FORCE=1` |
+
+El mod escribe en la fuente 1, así que gana al frontmatter. Por eso tiene que respetar
+de forma explícita a los agentes de plugins de terceros: si no, les cambiaría el modelo
+que eligió su autor.
+
+Si sale otra familia que la pedida, la tarjeta no se lo atribuye a la regla: la marca
+como **⛓ forzado** (en ámbar, no en el rojo de un fallo) y el registro dice qué se pidió
+y qué salió (`regla opus · salió Haiku 5.5`). Las causas posibles son `_FORCE`, una
+lista `availableModels`, `CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL` o el hook de otro plugin
+que cambie el modelo después del mod; por eso el registro dice "salió" y no culpa al
+motor. El mod solo lo detecta y no intenta imponerse: fijar un modelo es una decisión
+de la persona o del motor. Una prueba simula un motor que siempre da Haiku.
+
+La comparación es por familia, con dos límites conocidos: si lo forzado es de la misma
+familia con otra versión (`claude-opus-4-1` cuando la regla pide `opus`), la tarjeta dice
+✓ regla; y si un alias se reasigna (`ANTHROPIC_DEFAULT_OPUS_MODEL`) a un id cuyo nombre
+contiene otra familia, puede marcar forzado sin serlo.
+
 ### Las reglas se ajustan desde `/config`, sin editar patrones
 
 El manifiesto declara tres campos de `userConfig`, que aparecen en el menú `/config` y

@@ -77,6 +77,18 @@ export const familiaDeModelo = (model: string): Familia => {
   return 'otro'
 }
 
+/**
+ * true si el motor resolvió otra familia que la pedida. Si alguna de las dos no es una
+ * familia conocida (`inherit`, un modelo de otro proveedor) no se puede afirmar: false.
+ * La misma familia con otra versión cuenta como respetada: el motor puede cambiar un
+ * alias por el modelo del orquestador de esa familia.
+ */
+export const familiaNoRespetada = (pedido: string, resuelto: string): boolean => {
+  const a = familiaDeModelo(pedido)
+  const b = familiaDeModelo(resuelto)
+  return a !== 'otro' && b !== 'otro' && a !== b
+}
+
 /** "claude-opus-5-5" → "Opus 5.5" */
 export const modeloCorto = (m: string) => {
   const s = m

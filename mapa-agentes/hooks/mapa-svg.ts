@@ -355,8 +355,8 @@ export const construirMapa = (d: DatosMapa) => {
     const t = ts.find(x => x.name === a.tipo)
     P(`<rect x="${cx + 7}" y="${cy + 7}" width="6" height="6" fill="${cb}"/>`)
     P(txt(cx + 17, cy + 13, cabe(`${grupoDe(a.tipo, t?.source ?? '')}${a.segundoPlano ? ' · bg' : ''}`, CW - 72, 9), { c: COLOR.dim, fs: 9 }))
-    const origen = a.origen === 'regla' ? '✓ regla' : a.origen === 'ajuste' ? '⚙ ajuste' : a.origen === 'pedido' ? '✎ pedido' : a.origen === 'definido' ? '◆ definido' : 'heredado'
-    const cOrigen = a.origen === 'pedido' || a.origen === 'ajuste' ? COLOR.amarillo : a.origen === 'regla' ? COLOR.ok : a.origen === 'definido' ? COLOR.texto : COLOR.dim
+    const origen = a.origen === 'regla' ? '✓ regla' : a.origen === 'ajuste' ? '⚙ ajuste' : a.origen === 'pedido' ? '✎ pedido' : a.origen === 'definido' ? '◆ definido' : a.origen === 'forzado' ? '⛓ forzado' : 'heredado'
+    const cOrigen = a.origen === 'forzado' || a.origen === 'pedido' || a.origen === 'ajuste' ? COLOR.amarillo : a.origen === 'regla' ? COLOR.ok : a.origen === 'definido' ? COLOR.texto : COLOR.dim
     P(txt(cx + CW - 7, cy + 13, origen, { c: cOrigen, fs: 9, a: 'end' }))
     P(cangrejo(cx + 8, cy + 22, 26, cm, vivo ? 'trabajando' : reciente && a.estado === 'completed' ? 'salta' : 'plano', ahora, a.fin ?? 0))
     const nombre = a.tipo.includes(':') ? a.tipo.slice(a.tipo.indexOf(':') + 1) : a.tipo
