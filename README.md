@@ -323,8 +323,20 @@ claude plugin test mapa-agentes
 
 `.github/workflows/ci.yml` corre en cada push a `main` y en cada pull request: instala
 Claude Code 2.1.330 en un runner de Ubuntu, valida el marketplace, el manifiesto y el
-módulo (`claude plugin validate .`) y corre las pruebas con el motor real (`claude plugin
+módulo (`claude plugin validate --strict .`), revisa los tipos del módulo (`claude plugin
+validate --strict mapa-agentes`) y corre las pruebas con el motor real (`claude plugin
 test mapa-agentes`). No usa secretos.
+
+Dos trampas que encontré al agregar la revisión de tipos, comprobadas con un error de
+tipos puesto a propósito en una copia del repo:
+
+| Comando | ¿Ve el error de tipos? | Código de salida |
+|---|---|---|
+| `claude plugin validate .` | no | 0 |
+| `claude plugin validate mapa-agentes` | sí, como aviso | 0: el CI no fallaría |
+| `claude plugin validate --strict mapa-agentes` | sí | 1 |
+
+El aviso del ícono que falta es del catálogo de plugins y `--strict` no lo cuenta.
 
 ## Próximos pasos
 

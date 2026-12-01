@@ -27,8 +27,13 @@ jobs:
       - name: Versión instalada
         run: claude --version
 
+      # --strict: sin él, los avisos (también los errores de tipos) no cambian el código de salida
       - name: Validar marketplace, manifiesto y módulo
-        run: claude plugin validate .
+        run: claude plugin validate --strict .
+
+      # `validate .` no revisa los tipos del módulo; validar la carpeta del plugin sí (TS2322, etc.)
+      - name: Revisar tipos del módulo
+        run: claude plugin validate --strict mapa-agentes
 
       - name: Pruebas del mod
         run: claude plugin test mapa-agentes
