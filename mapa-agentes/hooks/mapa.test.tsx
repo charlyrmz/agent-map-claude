@@ -486,3 +486,32 @@ test('si sale otra familia que la pedida, la tarjeta dice forzado', { options: {
   expect((await term.find({ type: 'Text', text: /Haiku 5\.5 · forzado/ }))?.text).toBeTruthy()
   await term.unmount()
 })
+
+// Los tipos de la API: a un agente de workflow "a rewrite of its prompt and model applies";
+// un teammate resuelve su modelo como cualquier subagente; un fork ignora `model`.
+test('las reglas se aplican a workflows y teammates, no a forks', async ($, on) => {
+  const pedidos: (string | undefined)[] = []
+  mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.spawn', (_, e) => (pedidos.push(e.model), { model: `claude-${e.model ?? 'opus'}-5-5`, agentId: `a${pedidos.length}` }))
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  const base = { prompt: 'tarea', description: 'x', provider: ENGINE, parentModel: 'claude-opus-5-5', background: false, fork: false }
+  await $.agent.spawn({ ...base, tool_use_id: 't-wf', subagentType: 'Explore', workflow: { runId: 'wf_1', agentIndex: 1 } })
+  await $.agent.spawn({ ...base, tool_use_id: 't-tm', subagentType: 'implementer', isTeammate: true, background: true })
+  await $.agent.spawn({ ...base, tool_use_id: 't-fk', subagentType: 'Explore', fork: true })
+
+  // workflow → regla haiku; teammate → regla sonnet; fork → sin tocar
+  expect(pedidos).toEqual(['haiku', 'sonnet', undefined])
+
+  const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+  expect(fuente.match(/✓ regla/g)?.length).toBe(2)
+  await panel.unmount()
+})

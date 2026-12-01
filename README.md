@@ -82,7 +82,8 @@ ve solo su propia actividad.
 Una instrucción del tipo "usa Haiku para explorar" depende de que el modelo la recuerde
 en cada llamada. El hook `agent.spawn` corre **antes** de que arranque el subagente y
 puede cambiar su modelo, así que la regla se cumple siempre y queda registrada. No se
-aplica a forks, teammates, workflows ni reanudaciones, cuyo modelo el motor no deja cambiar:
+aplica a los forks, que siempre heredan el modelo de la sesión, ni a las reanudaciones, que
+el motor solo deja rechazar. Sí se aplica a los agentes de workflow y a los teammates:
 
 | Tipo de agente | Familia | Ejemplos |
 |---|---|---|

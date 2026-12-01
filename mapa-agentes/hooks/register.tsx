@@ -322,8 +322,10 @@ export const register: Register = (on, options) => {
       })
     }
     const prevista = familiaPrevista(tipo, reglas)
-    // forks, teammates, workflows y reanudaciones: el motor no deja cambiar su modelo
-    if (e.fork || e.isTeammate || e.workflow || e.resume) {
+    // Solo forks y reanudaciones quedan fuera: un fork siempre hereda el modelo (el motor
+    // ignora `model`) y una reanudación solo se puede rechazar. A los agentes de workflow
+    // y a los teammates el motor sí les aplica el `model` que pone el hook.
+    if (e.fork || e.resume) {
       origen = 'heredado'
     } else if (e.model !== undefined && e.model !== '') {
       origen = 'pedido'
