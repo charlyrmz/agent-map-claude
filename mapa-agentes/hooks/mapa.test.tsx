@@ -317,6 +317,53 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
   expect(store['historial-indice']).toEqual({ [clave]: 1_005_000 })
 })
 
+// Desde Claude Code 2.1.334 un mod puede recibir `session.start` dos veces en la misma
+// sesión: ni los contadores ni la ejecución deben empezar de nuevo, aunque el motor
+// rechace registrar otra vez el comando.
+test('un segundo session.start no reinicia ni duplica nada', async ($, on) => {
+  const store: Record<string, unknown> = {}
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', (_, e) => ((store[e.key] = JSON.parse(JSON.stringify(e.value))), { value: undefined }))
+  const reloj = mock.clock(on, { now: 1_000_000 })
+  let registros = 0
+  on('command.register', () => {
+    registros += 1
+    if (registros > 1) throw new Error('comando ya registrado')
+    return { value: { command: 'mapa-agentes' } }
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1000, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+  on('turn.complete', () => ({ text: '' }))
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'a1' }))
+
+  const inicio = { cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true } as const
+  await $.session.start(inicio)
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.agent.spawn({
+    tool_use_id: 't-1', prompt: 'tarea', description: 'buscar', subagentType: 'explorer',
+    provider: ENGINE, parentModel: 'claude-opus-5-5', background: false, fork: false,
+  })
+  await reloj.advance(5000)
+  await $.session.start(inicio)
+  expect(registros).toBe(2)
+  await $.tool.call({ tool: 'Bash', command: 'pwd' })
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  const { ejecuciones } = leerHistorial(store[claveProyecto(inicio.cwd)])
+  expect(Object.keys(ejecuciones)).toEqual(['s1:1000000'])
+  expect(ejecuciones['s1:1000000']?.herramientas).toEqual({ Bash: 2 })
+  expect(ejecuciones['s1:1000000']?.agentes).toEqual({ explorer: 1 })
+
+  const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(String((await panel.find({ type: 'Svg' }))?.props.source ?? '')).toContain('AGENTES EN EJECUCIÓN · 1')
+  await panel.unmount()
+})
+
 test('una ejecución con -p no se guarda en el historial', async ($, on) => {
   const store: Record<string, unknown> = {}
   on('store.get', (_, e) => ({ value: store[e.key] }))

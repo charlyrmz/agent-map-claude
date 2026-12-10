@@ -4,20 +4,33 @@ on:
   push:
     branches: [main]
   pull_request:
+  # cada lunes: avisa si una versión nueva de Claude Code rompe el mod, aunque no haya commits
+  schedule:
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   validar-y-probar:
+    name: Claude Code ${{ matrix.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      # que falle una versión no debe ocultar el resultado de la otra
+      fail-fast: false
+      matrix:
+        # la mínima que admite el mod y la más reciente: la API de mods cambia entre versiones
+        version: ["2.1.330", "latest"]
     env:
-      # versión fija de Claude Code: la API de mods cambia entre versiones
-      CLAUDE_CODE_VERSION: "2.1.330"
+      CLAUDE_CODE_VERSION: ${{ matrix.version }}
       DISABLE_AUTOUPDATER: "1"
     steps:
-      - uses: actions/checkout@v4
+      # fijado por SHA: un tag se puede mover a otro código
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Instalar Claude Code ${{ env.CLAUDE_CODE_VERSION }}
         run: |

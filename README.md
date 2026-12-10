@@ -278,7 +278,8 @@ sube la etiqueta y el valor viejo se descarta en lugar de romper el dibujo.
 
 `agent.report`, el evento con el que se sabe que un subagente entregó, no existe en
 versiones anteriores: el validador de la 2.1.325 rechaza el módulo con `"agent.report"
-is not an event`. Por eso el CI fija la versión 2.1.330.
+is not an event`. Por eso el CI prueba esa versión mínima además de
+la más reciente.
 
 ### El contexto se lee de dos fuentes
 
@@ -327,11 +328,15 @@ claude plugin test mapa-agentes
 
 ## Integración continua
 
-`.github/workflows/ci.yml` corre en cada push a `main` y en cada pull request: instala
-Claude Code 2.1.330 en un runner de Ubuntu, valida el marketplace, el manifiesto y el
+`.github/workflows/ci.yml` corre en cada push a `main`, en cada pull request y cada lunes,
+con dos versiones de Claude Code en paralelo: la 2.1.330, la mínima que admite el mod, y la
+más reciente (`latest`). La corrida semanal existe porque la API de mods cambia entre
+versiones: una actualización puede romper el mod sin que haya un commit. En un runner de
+Ubuntu, cada una valida el marketplace, el manifiesto y el
 módulo (`claude plugin validate --strict .`), revisa los tipos del módulo (`claude plugin
 validate --strict mapa-agentes`) y corre las pruebas con el motor real (`claude plugin
-test mapa-agentes`). No usa secretos.
+test mapa-agentes`). No usa secretos, y `actions/checkout` está fijada por SHA, porque un
+tag se puede mover a otro código.
 
 Dos trampas que encontré al agregar la revisión de tipos, comprobadas con un error de
 tipos puesto a propósito en una copia del repo:
