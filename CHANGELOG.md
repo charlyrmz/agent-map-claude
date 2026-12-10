@@ -1,0 +1,38 @@
+# Cambios
+
+Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); las versiones
+siguen [SemVer](https://semver.org/lang/es/). Mientras el mod esté en 0.x, una versión menor
+puede cambiar su comportamiento.
+
+## [0.2.0] - 2026-12-09
+
+### Agregado
+
+- **Reglas ajustables desde `/config`:** apagarlas, fijar la familia de un tipo de agente
+  (`implementer=haiku, reviewer=opus`) y elegir la familia por defecto.
+- **Familia Fable:** se puede pedir, asignar o elegir por defecto. Ninguna regla de fábrica
+  la elige, porque cuesta el doble que Opus.
+- **Historial por proyecto:** sesiones, llamadas del orquestador y subagentes más usados. Se
+  guarda en tu equipo y solo incluye conteos.
+- **Tiempo en vivo** en las tarjetas de los agentes en ejecución.
+- **Marca "⛓ forzado"** cuando un agente corre con otra familia que la pedida.
+
+### Cambiado
+
+- Las reglas de modelo también se aplican a los agentes de workflow y a los teammates (estos
+  últimos, sin prueba real todavía). Si quieres que conserven su modelo, apaga las reglas en
+  `/config`.
+- El manifiesto declara la versión mínima de Claude Code (`engines`: 2.1.330 o posterior).
+
+### Corregido
+
+- El panel ya no parpadea en negro ni cambia de alto con cada actualización.
+
+## [0.1.0] - 2026-11-28
+
+- Primera versión: panel lateral con el orquestador, sus herramientas, los subagentes, sus
+  entregas y el registro de la sesión; reglas de modelo por tipo de agente (Opus planifica,
+  Sonnet programa, Haiku explora).
+
+[0.2.0]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.0
+[0.1.0]: https://github.com/charlyrmz/agent-map-claude/commit/04157b3

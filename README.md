@@ -42,6 +42,7 @@ panel se vuelve a dibujar cada vez que cambia un valor que leyó.
 .
 ├── .claude-plugin/marketplace.json  # hace del repo un marketplace: /plugin install
 ├── .github/workflows/ci.yml         # valida el mod y corre sus pruebas en cada push
+├── CHANGELOG.md                     # cambios de cada versión
 ├── docs/mapa_agentes.gif            # animación del panel en una sesión real
 └── mapa-agentes/                    # el mod
     ├── .claude-plugin/plugin.json   # manifiesto: nombre, versión, contrato de tipos
@@ -278,8 +279,8 @@ sube la etiqueta y el valor viejo se descarta en lugar de romper el dibujo.
 
 `agent.report`, el evento con el que se sabe que un subagente entregó, no existe en
 versiones anteriores: el validador de la 2.1.325 rechaza el módulo con `"agent.report"
-is not an event`. Por eso el CI prueba esa versión mínima además de
-la más reciente.
+is not an event`. Por eso el manifiesto la declara como mínima (`engines`) y
+el CI la prueba además de la más reciente.
 
 ### El contexto se lee de dos fuentes
 
@@ -308,6 +309,17 @@ En la app de escritorio: **+** junto al cuadro del prompt → **Plugins** → **
 marketplace** con `charlyrmz/agent-map-claude` → **Add plugin**.
 
 El panel se abre solo al iniciar la sesión; `/mapa-agentes` lo vuelve a abrir.
+
+**Actualizarlo** desde una shell; los cambios de cada versión están en
+[CHANGELOG.md](CHANGELOG.md):
+
+```
+claude plugin marketplace update agent-map-claude
+claude plugin update mapa-agentes@agent-map-claude
+```
+
+Claude Code solo reemplaza la copia instalada si cambia el campo `version` del manifiesto:
+un commit que no lo sube no llega a quien ya lo instaló.
 
 **Desarrollarlo** cargando el mod directo desde tu copia del repo: agrega al bloque `env`
 de `~/.claude/settings.json`
