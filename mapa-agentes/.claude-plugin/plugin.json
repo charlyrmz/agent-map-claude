@@ -19,7 +19,7 @@
     "asignaciones": {
       "type": "string",
       "title": "Asignaciones tipo=familia",
-      "description": "Modelo fijo por tipo de agente, separado por comas, con prioridad sobre los patrones. Ej.: implementer=haiku, ecc:code-reviewer=sonnet. Familias: opus, sonnet, haiku.",
+      "description": "Modelo fijo por tipo de agente, separado por comas, con prioridad sobre los patrones. Ej.: implementer=haiku, ecc:code-reviewer=sonnet. Familias: fable, opus, sonnet, haiku.",
       "default": ""
     },
     "familia_por_defecto": {
@@ -29,7 +29,8 @@
       "options": [
         "sonnet",
         "opus",
-        "haiku"
+        "haiku",
+        "fable"
       ],
       "default": "sonnet"
     }

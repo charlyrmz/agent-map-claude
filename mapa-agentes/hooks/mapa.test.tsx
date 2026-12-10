@@ -2,8 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import type { Agente, Historial, Orquestador, ResumenEjecucion } from '../types'
 import { agregar, claveProyecto, leerHistorial, leerIndice, normalizarRuta, registrarEnIndice, upsert, vacio } from './historial'
-import { construirMapa, transcurrido } from './mapa-svg'
-import { familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
+import { COLOR, construirMapa, transcurrido } from './mapa-svg'
+import { familiaDeModelo, familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
 
 const PANE = {
   plugin: 'mapa-agentes',
@@ -439,6 +439,47 @@ test('familiaNoRespetada solo afirma cuando ambas familias son conocidas', () =>
   expect(familiaNoRespetada('inherit', 'claude-haiku-5-5')).toBe(false)
   expect(familiaNoRespetada('', 'claude-haiku-5-5')).toBe(false)
   expect(familiaNoRespetada('opus', 'gpt-x')).toBe(false)
+  expect(familiaNoRespetada('fable', 'claude-opus-5-5')).toBe(true)
+  expect(familiaNoRespetada('fable', 'claude-fable-5-2')).toBe(false)
+})
+
+// Fable es una familia conocida, pero ningún patrón la elige: cuesta el doble que Opus y
+// solo se usa si se pide, se asigna o se elige como familia por defecto.
+test('fable se puede asignar y se dibuja, pero ninguna regla de fábrica lo elige', { options: { asignaciones: 'reviewer=fable' } }, async ($, on) => {
+  expect(familiaDeModelo('claude-fable-5-2[1m]')).toBe('fable')
+  expect(leerConfig({ familia_por_defecto: 'fable' }).porDefecto).toBe('fable')
+  expect(leerConfig({ asignaciones: 'reviewer=Fable' }).invalidas).toEqual([])
+  for (const tipo of ['Plan', 'reviewer', 'architect', 'Explore', 'general-purpose']) expect(familiaDeRegla(tipo)).not.toBe('fable')
+
+  const pedidos: (string | undefined)[] = []
+  mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-fable-5-2' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // el primero respeta lo pedido; el segundo sale en otra familia
+  on('agent.spawn', (_, e) => (pedidos.push(e.model), { model: pedidos.length === 1 ? 'claude-fable-5-2' : 'claude-opus-5-5', agentId: `a${pedidos.length}` }))
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  for (const id of ['t1', 't2']) {
+    await $.agent.spawn({
+      tool_use_id: id, prompt: 'tarea', description: 'x', subagentType: 'reviewer',
+      provider: ENGINE, parentModel: 'claude-fable-5-2', background: false, fork: false,
+    })
+  }
+  expect(pedidos).toEqual(['fable', 'fable'])
+
+  const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+  // el orquestador Fable lleva su color, no el de Opus
+  expect(fuente).toContain(`<tspan fill="${COLOR.fable}">FABLE 5.2 ORQUESTA</tspan>`)
+  expect(fuente).toContain('--model fable')
+  expect(fuente).toContain('⚙ ajuste')
+  expect(fuente).toContain('ajuste fable · salió Opus 5.5')
+  await panel.unmount()
 })
 
 // Con CLAUDE_CODE_SUBAGENT_MODEL_FORCE el motor descarta el modelo de la llamada (también

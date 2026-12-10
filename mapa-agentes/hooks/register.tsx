@@ -305,7 +305,7 @@ export const register: Register = (on, options) => {
     return ran
   })
 
-  // Reglas de modelo: opus planifica, sonnet programa, haiku explora.
+  // Reglas de modelo: opus planifica, sonnet programa, haiku explora (fable, solo a pedido).
   // Orden: un modelo pedido se respeta; luego una asignación de /config (también para
   // agentes de plugins: es una decisión explícita del usuario); luego los patrones,
   // solo para agentes integrados y propios: los de plugins conservan el de su autor.
@@ -522,6 +522,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         <Text bold>{`MAPA DE AGENTES · ${modelo} orquesta · ${totalInv} subagentes`}</Text>
         <Text>
+          <Text color={COLOR.fable}>■ fable a pedido  </Text>
           <Text color={COLOR.opus}>■ opus planifica  </Text>
           <Text color={COLOR.sonnet}>■ sonnet programa  </Text>
           <Text color={COLOR.haiku}>■ haiku explora</Text>

@@ -4,6 +4,8 @@ import type { Familia } from '../types'
 //   opus   → pensar, analizar, planificar, revisar
 //   sonnet → programar (todo lo que no cae en las otras dos)
 //   haiku  → leer textos y explorar
+//   fable  → ninguna regla de fábrica: cuesta el doble que opus, así que solo se usa si
+//            se pide al lanzar o se elige en /config
 // El orquestador no pasa por aquí: sigue con el modelo de la sesión.
 //
 // Desde /config (userConfig del plugin.json) se pueden apagar, fijar la familia de un
@@ -12,7 +14,7 @@ import type { Familia } from '../types'
 // mano puede ser inválida o lentísima (ReDoS), y para cada caso basta una asignación.
 
 type Fam = Exclude<Familia, 'otro'>
-export const FAMILIAS: readonly Fam[] = ['opus', 'sonnet', 'haiku']
+export const FAMILIAS: readonly Fam[] = ['fable', 'opus', 'sonnet', 'haiku']
 const esFamilia = (x: string): x is Fam => (FAMILIAS as readonly string[]).includes(x)
 
 export type ConfigReglas = {
@@ -71,6 +73,7 @@ export const familiaPrevista = (tipo: string, cfg: ConfigReglas = REGLAS_POR_DEF
 
 export const familiaDeModelo = (model: string): Familia => {
   const m = model.toLowerCase()
+  if (m.includes('fable')) return 'fable'
   if (m.includes('opus')) return 'opus'
   if (m.includes('sonnet')) return 'sonnet'
   if (m.includes('haiku')) return 'haiku'

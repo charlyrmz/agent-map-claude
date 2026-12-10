@@ -26,6 +26,7 @@ export const COLOR = {
   borde: '#2a2f3a',
   texto: '#d7dae0',
   dim: '#7c8291',
+  fable: '#f472b6',
   opus: '#ff7a45',
   sonnet: '#2dd4bf',
   haiku: '#60a5fa',
@@ -37,7 +38,7 @@ export const COLOR = {
 }
 
 export const colorFamilia = (f: Familia) =>
-  f === 'opus' ? COLOR.opus : f === 'sonnet' ? COLOR.sonnet : f === 'haiku' ? COLOR.haiku : COLOR.dim
+  f === 'fable' ? COLOR.fable : f === 'opus' ? COLOR.opus : f === 'sonnet' ? COLOR.sonnet : f === 'haiku' ? COLOR.haiku : COLOR.dim
 
 const W = 680
 const FONT = "ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', monospace"
@@ -187,14 +188,18 @@ export const construirMapa = (d: DatosMapa) => {
   // ---- encabezado y leyenda
   P(`<text x="${W / 2}" y="22" font-size="13" font-weight="700" text-anchor="middle" fill="${COLOR.texto}">CLAUDE CODE · MAPA DE AGENTES · <tspan fill="${cOrq}">${esc(modelo.toUpperCase())} ORQUESTA</tspan> · <tspan fill="${COLOR.haiku}">${totalInv} SUBAGENTES</tspan></text>`)
   const leyenda: [string, string][] = [
+    [COLOR.fable, 'fable · a pedido'],
     [COLOR.opus, 'opus · planifica'],
     [COLOR.sonnet, 'sonnet · programa'],
     [COLOR.haiku, 'haiku · explora'],
     [COLOR.herr, 'herramientas'],
     [COLOR.adv, 'advisor'],
   ]
-  leyenda.forEach(([c, l], i) => {
-    const x = 14 + i * 133
+  // cada entrada ocupa lo que mide su texto (~6 px por letra): seis no caben a paso fijo
+  let lx = 14
+  leyenda.forEach(([c, l]) => {
+    const x = lx
+    lx += 28 + l.length * 6
     P(`<rect x="${x}" y="36" width="9" height="9" fill="${c}"/>`)
     P(txt(x + 14, 44, l, { c: COLOR.dim, fs: 10 }))
   })

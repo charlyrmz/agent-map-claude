@@ -1,4 +1,4 @@
-export type Familia = 'opus' | 'sonnet' | 'haiku' | 'otro'
+export type Familia = 'fable' | 'opus' | 'sonnet' | 'haiku' | 'otro'
 
 export type Orquestador = {
   model: string

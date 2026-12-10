@@ -91,6 +91,12 @@ el motor solo deja rechazar. Sí se aplica a los agentes de workflow y a los tea
 | Leer y explorar | Haiku | `Explore`, `explorer`, `web-fetch`, `claude-code-guide` |
 | Todo lo demás (programar) | Sonnet | `general-purpose`, `implementer`, `*-build-resolver` |
 
+Fable es una familia conocida (color propio, válida en `/config` y en la detección de
+"forzado"), pero ninguna regla de fábrica la elige: cuesta el doble que Opus por token
+(8 y 40 USD por millón de entrada y salida, contra 4 y 20, según la lista de precios de
+la API de noviembre de 2026). Subir ese gasto debe ser una decisión explícita: pedirla al
+lanzar, asignarla (`reviewer=fable`) o elegirla como familia por defecto.
+
 La regla se aplica a los agentes **integrados** y a los **propios** (`~/.claude/agents`,
 `.claude/agents`). Los agentes de **plugins de terceros** conservan el modelo con que los
 definió su autor (la tarjeta los marca como `◆ definido`): instalar el mod no debe cambiar
