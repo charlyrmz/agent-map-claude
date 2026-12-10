@@ -16,8 +16,9 @@ animación SMIL · `claude plugin test` · GitHub Actions
 ![Mapa de agentes durante una prueba con cuatro subagentes](docs/mapa_agentes.gif)
 
 El mapa durante una prueba con tres `Explore` y un `general-purpose` en segundo plano:
-el orquestador piensa, las tarjetas muestran el modelo que asignó la regla y el
-cangrejo de cada tarjeta se mueve mientras su agente trabaja.
+cada tarjeta muestra su modelo y de dónde salió (`✎ pedido` al lanzarlo o `✓ regla` del
+mod), el cangrejo se mueve mientras su agente trabaja y "de vuelta al orquestador" se
+enciende con cada entrega.
 
 ## Arquitectura
 
@@ -261,6 +262,20 @@ encontró cuatro de estos casos antes del commit, y cada uno tiene su prueba: un
 fallida y un fin de turno a la vez no se pisan, lo posterior a `/clear` es otra ejecución
 (la prueba falla si se quita el reinicio) y una corrida con `-p` no escribe nada.
 
+### El advisor se cuenta por respuestas, no por llamadas
+
+El advisor es una herramienta que corre en la API: no pasa por `tool.call`, y el mod solo la
+ve en `serverToolUses`, al terminar cada petición. Al probarlo en una sesión real (Sonnet
+con Opus de advisor) aparecieron dos errores:
+
+| Lo que pasó | Lo que decía el mapa | Corrección |
+|---|---|---|
+| Un subagente llamó al advisor, la petición terminó sin el resultado y lo llamó de nuevo | 3 consultas; hubo 2 | solo cuentan las llamadas con `endedAt` |
+| La consulta terminó y el orquestador ya esperaba a un subagente | "consulta al advisor…" | el estado del orquestador no cambia; la sección dice "consultado en este turno" |
+
+La consulta no se muestra en vivo: los trozos de la respuesta que la contienen llegan a los
+mods sin identificar, así que el panel solo afirma lo que ya ocurrió.
+
 ### Un observador nunca debe romper la sesión
 
 Los hooks de `tool.call`, `agent.spawn` y `agent.report` pueden bloquear lo que observan
@@ -363,7 +378,6 @@ El aviso del ícono que falta es del catálogo de plugins y `--strict` no lo cue
 
 ## Próximos pasos
 
-- Probar la sección del advisor con un advisor configurado.
 - Historial: usar la raíz del repositorio como proyecto en lugar del cwd exacto, y una
   clave por ejecución para que dos ventanas en el mismo proyecto no compartan escritura.
 

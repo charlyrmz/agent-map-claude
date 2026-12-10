@@ -55,6 +55,24 @@ const cabe = (s: string, px: number, fs = 11) => {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s
 }
 
+/**
+ * Reparte un texto en renglones sin partir palabras (salvo las que no caben enteras); lo
+ * que no entra en el último se corta con "…".
+ */
+export const renglones = (s: string, px: number, fs: number, max = 2): string[] => {
+  const n = Math.max(1, Math.floor(px / (fs * 0.6)))
+  const out: string[] = []
+  let resto = s.trim().split(/\s+/).join(' ')
+  while (resto.length > n && out.length < max - 1) {
+    const espacio = resto.lastIndexOf(' ', n)
+    const corte = espacio > 0 ? espacio : n
+    out.push(resto.slice(0, corte))
+    resto = resto.slice(corte).trimStart()
+  }
+  if (resto !== '') out.push(cabe(resto, px, fs))
+  return out
+}
+
 const hora = (t: number) => {
   const d = new Date(t)
   const p = (n: number) => String(n).padStart(2, '0')
@@ -86,6 +104,10 @@ const txt = (x: number, y: number, s: string, o: { c?: string; fs?: number; b?: 
 
 const caja = (x: number, y: number, w: number, h: number, c: string, o: { glow?: boolean; dash?: boolean } = {}) =>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${COLOR.caja}" stroke="${c}" stroke-width="${o.glow ? 1.6 : 1.2}"${o.dash ? ' stroke-dasharray="4 3"' : ''}${o.glow ? ' filter="url(#glow)"' : ''}/>`
+
+/** franja tenue del color de la caja, detrás de su título (línea base del texto: y + 15) */
+const franja = (x: number, y: number, w: number, c: string) =>
+  `<rect x="${x + 1}" y="${y + 1}" width="${w - 2}" height="20" rx="3" fill="${c}" opacity="0.12"/>`
 
 /** línea punteada; si está activa, los puntos avanzan */
 const enlace = (x1: number, y1: number, x2: number, y2: number, c: string, activo: boolean, ahora = 0, flecha = true) =>
@@ -183,7 +205,7 @@ export const construirMapa = (d: DatosMapa) => {
   const corriendo = ags.filter(a => a.estado === 'en ejecución')
   const recientes = ags.filter(a => a.estado !== 'en ejecución').slice(-Math.max(0, 6 - corriendo.length)).reverse()
   const activo = o.estado !== 'en espera'
-  const advAhora = adv.turnoConsulta !== null && adv.turnoConsulta === o.turnos && activo
+  const advEsteTurno = adv.turnoConsulta !== null && adv.turnoConsulta === o.turnos && activo
 
   // ---- encabezado y leyenda
   P(`<text x="${W / 2}" y="22" font-size="13" font-weight="700" text-anchor="middle" fill="${COLOR.texto}">CLAUDE CODE · MAPA DE AGENTES · <tspan fill="${cOrq}">${esc(modelo.toUpperCase())} ORQUESTA</tspan> · <tspan fill="${COLOR.haiku}">${totalInv} SUBAGENTES</tspan></text>`)
@@ -207,13 +229,13 @@ export const construirMapa = (d: DatosMapa) => {
   // ---- orquestador
   const OX = 230, OY = 60, OW = 350, OH = 100
   P(caja(OX, OY, OW, OH, cOrq, { glow: activo }))
-  P(cangrejo(OX + 14, OY + 26, 52, cOrq, o.estado === 'en espera' ? 'quieto' : 'trabajando'))
+  P(franja(OX, OY, OW, cOrq))
+  P(cangrejo(OX + 14, OY + 38, 52, cOrq, o.estado === 'en espera' ? 'quieto' : 'trabajando'))
   const tx = OX + 80
-  P(txt(tx, OY + 20, `${modelo} · ORQUESTADOR`, { c: cOrq, b: true, fs: 12 }))
+  P(txt(OX + 10, OY + 15, `${modelo} · ORQUESTADOR`, { c: cOrq, b: true, fs: 12 }))
   P(txt(tx, OY + 36, reglas.activas ? '★ dirige · reparte · revisa' : '★ dirige · reglas apagadas', { c: COLOR.amarillo, fs: 10 }))
   const ahoraTxt =
     o.estado === 'en espera' ? 'en espera' :
-    o.estado === 'advisor' ? 'consulta al advisor…' :
     o.estado === 'herramienta' ? `usando ${o.herramientaActual}…` : 'pensando…'
   P(txt(tx, OY + 54, `ahora: ${cabe(ahoraTxt, OW - 130)}`, { c: activo ? COLOR.texto : COLOR.dim }))
   P(txt(tx, OY + 70, 'esfuerzo', { c: COLOR.dim, fs: 10 }))
@@ -228,12 +250,13 @@ export const construirMapa = (d: DatosMapa) => {
   // ---- advisor (izquierda)
   const AX = 10, AY = 60, AW = 190
   const advL: string[] = []
-  let ay = AY + 20
+  let ay = AY + 15
   const linea = (s: string, c: string = COLOR.texto, fs = 10, b = false) => {
     advL.push(txt(AX + 10, ay, cabe(s, AW - 20, fs), { c, fs, b }))
     ay += fs + 5
   }
   linea('ADVISOR', COLOR.adv, 12, true)
+  ay += 5
   linea(adv.consultas > 0 ? 'de guardia' : 'sin consultas aún', COLOR.adv)
   ay += 4
   linea('◆ antes de un plan', COLOR.texto, 10, true)
@@ -248,18 +271,19 @@ export const construirMapa = (d: DatosMapa) => {
   linea('callado en los turnos', COLOR.dim)
   linea('de rutina', COLOR.dim)
   ay += 4
-  if (advAhora) {
+  if (advEsteTurno) {
     advL.push(`<rect x="${AX + 4}" y="${ay - 11}" width="${AW - 8}" height="16" fill="${COLOR.adv}" opacity="0.25"><animate attributeName="opacity" values="0.15;0.4;0.15" dur="1.2s"${fase(ahora, 1.2)} repeatCount="indefinite"/></rect>`)
-    linea('◆ consultado ahora', COLOR.adv, 10, true)
+    linea('◆ consultado en este turno', COLOR.adv, 10, true)
     ay += 2
   }
   linea('nunca escribe código:', COLOR.dim)
   linea('el orquestador aplica', COLOR.dim)
   linea('el consejo', COLOR.dim)
   const AH = ay - AY + 2
-  P(caja(AX, AY, AW, AH, COLOR.adv, { glow: advAhora }))
+  P(caja(AX, AY, AW, AH, COLOR.adv, { glow: advEsteTurno }))
+  P(franja(AX, AY, AW, COLOR.adv))
   advL.forEach(P)
-  P(enlace(AX + AW, OY + 50, OX - 2, OY + 50, COLOR.adv, advAhora, ahora))
+  P(enlace(AX + AW, OY + 50, OX - 2, OY + 50, COLOR.adv, advEsteTurno, ahora))
 
   // ---- herramientas
   const HX = 210, HW = 460
@@ -270,7 +294,7 @@ export const construirMapa = (d: DatosMapa) => {
   const maxH = top[0]?.[1] ?? 1
   const HH = 34 + FILAS_HERR * 17 + 18
   P(caja(HX, HY, HW, HH, COLOR.herr, { glow: o.estado === 'herramienta' }))
-  P(`<rect x="${HX + 1}" y="${HY + 1}" width="${HW - 2}" height="20" fill="${COLOR.herr}" opacity="0.12"/>`)
+  P(franja(HX, HY, HW, COLOR.herr))
   P(txt(HX + 10, HY + 15, 'HERRAMIENTAS · orquestador', { c: COLOR.herr, b: true }))
   P(txt(HX + HW - 10, HY + 15, `llamadas ${totalHerr}`, { c: COLOR.texto, a: 'end' }))
   if (top.length === 0) P(txt(HX + 10, HY + 40, 'aún sin llamadas', { c: COLOR.dim, fs: 10 }))
@@ -309,8 +333,9 @@ export const construirMapa = (d: DatosMapa) => {
   const filas = escalon(Math.max(izq.length, der.length, 1), PASO_DISP)
   const DH = 34 + filas * 15 + 22
   P(caja(DX, DY, DW, DH, COLOR.haiku))
-  P(txt(DX + 10, DY + 16, `AGENTES DISPONIBLES · ${ts.length}`, { c: COLOR.haiku, b: true }))
-  P(txt(DX + DW - 10, DY + 16, `${totalInv} invocaciones en la sesión`, { c: COLOR.texto, fs: 10, a: 'end' }))
+  P(franja(DX, DY, DW, COLOR.haiku))
+  P(txt(DX + 10, DY + 15, `AGENTES DISPONIBLES · ${ts.length}`, { c: COLOR.haiku, b: true }))
+  P(txt(DX + DW - 10, DY + 15, `${totalInv} invocaciones en la sesión`, { c: COLOR.texto, fs: 10, a: 'end' }))
   const colIzq = DX + 10, colDer = DX + DW / 2 + 8, anchoCol = DW / 2 - 18
   izq.forEach((f, i) => {
     const y = DY + 38 + i * 15
@@ -340,16 +365,19 @@ export const construirMapa = (d: DatosMapa) => {
   const EY = DY + DH + 24
   P(enlace(EX + EW / 2, DY + DH, EX + EW / 2, EY - 2, COLOR.haiku, corriendo.length > 0, ahora))
   const tarjetas = [...corriendo, ...recientes]
-  const CW = 146, CH = 98, GAP = 8
+  // las tarjetas se reparten el ancho del recuadro, con el mismo margen a cada lado
+  const MARGEN = 8, GAP = 6, CH = 109
+  const CW = (EW - 2 * MARGEN - 2 * GAP) / 3
   // siempre caben 6 tarjetas (2 filas); solo crece con más de 6 agentes a la vez
   const filasT = Math.max(FILAS_TARJETAS, Math.ceil(tarjetas.length / 3))
-  const EH = 30 + filasT * (CH + GAP) + 4
+  const EH = 28 + filasT * (CH + GAP) - GAP + MARGEN
   P(caja(EX, EY, EW, EH, COLOR.haiku, { glow: corriendo.length > 0 }))
-  P(txt(EX + 10, EY + 17, `AGENTES EN EJECUCIÓN · ${corriendo.length}`, { c: COLOR.haiku, b: true }))
-  P(txt(EX + EW - 10, EY + 17, corriendo.length > 0 ? 'trabajando' : 'en espera', { c: corriendo.length > 0 ? COLOR.amarillo : COLOR.dim, fs: 10, a: 'end' }))
+  P(franja(EX, EY, EW, COLOR.haiku))
+  P(txt(EX + 10, EY + 15, `AGENTES EN EJECUCIÓN · ${corriendo.length}`, { c: COLOR.haiku, b: true }))
+  P(txt(EX + EW - 10, EY + 15, corriendo.length > 0 ? 'trabajando' : 'en espera', { c: corriendo.length > 0 ? COLOR.amarillo : COLOR.dim, fs: 10, a: 'end' }))
   if (tarjetas.length === 0) P(txt(EX + EW / 2, EY + 28 + (EH - 28) / 2, 'ningún subagente trabajando ahora', { c: COLOR.dim, fs: 10, a: 'middle' }))
   tarjetas.forEach((a, i) => {
-    const cx = EX + 10 + (i % 3) * (CW + GAP)
+    const cx = EX + MARGEN + (i % 3) * (CW + GAP)
     const cy = EY + 28 + Math.floor(i / 3) * (CH + GAP)
     const vivo = a.estado === 'en ejecución'
     const fam = familiaDeModelo(a.model)
@@ -359,29 +387,38 @@ export const construirMapa = (d: DatosMapa) => {
     P(caja(cx, cy, CW, CH, cb, { glow: vivo }))
     const t = ts.find(x => x.name === a.tipo)
     P(`<rect x="${cx + 7}" y="${cy + 7}" width="6" height="6" fill="${cb}"/>`)
-    P(txt(cx + 17, cy + 13, cabe(`${grupoDe(a.tipo, t?.source ?? '')}${a.segundoPlano ? ' · bg' : ''}`, CW - 72, 9), { c: COLOR.dim, fs: 9 }))
     const origen = a.origen === 'regla' ? '✓ regla' : a.origen === 'ajuste' ? '⚙ ajuste' : a.origen === 'pedido' ? '✎ pedido' : a.origen === 'definido' ? '◆ definido' : a.origen === 'forzado' ? '⛓ forzado' : 'heredado'
     const cOrigen = a.origen === 'forzado' || a.origen === 'pedido' || a.origen === 'ajuste' ? COLOR.amarillo : a.origen === 'regla' ? COLOR.ok : a.origen === 'definido' ? COLOR.texto : COLOR.dim
+    P(txt(cx + 17, cy + 13, cabe(`${grupoDe(a.tipo, t?.source ?? '')}${a.segundoPlano ? ' · bg' : ''}`, CW - 24 - (origen.length + 1) * 5.4, 9), { c: COLOR.dim, fs: 9 }))
     P(txt(cx + CW - 7, cy + 13, origen, { c: cOrigen, fs: 9, a: 'end' }))
     P(cangrejo(cx + 8, cy + 22, 26, cm, vivo ? 'trabajando' : reciente && a.estado === 'completed' ? 'salta' : 'plano', ahora, a.fin ?? 0))
     const nombre = a.tipo.includes(':') ? a.tipo.slice(a.tipo.indexOf(':') + 1) : a.tipo
     P(txt(cx + 40, cy + 30, cabe(nombre, CW - 46, 10), { b: true, fs: 10 }))
     const modeloTarjeta = vivo ? `${modeloCorto(a.model)} · ${transcurrido(ahora - a.inicio)}` : modeloCorto(a.model)
-    P(txt(cx + 40, cy + 44, cabe(modeloTarjeta, CW - 46, 9), { c: cm, fs: 9 }))
+    P(txt(cx + 40, cy + 44, cabe(modeloTarjeta, CW - 41, 9), { c: cm, fs: 9 }))
     P(barraProgreso(cx + 8, cy + 56, CW - 16, vivo ? cm : cb, vivo ? null : 1, ahora))
-    P(txt(cx + 8, cy + 76, cabe(a.descripcion, CW - 16, 9), { c: COLOR.dim, fs: 9 }))
-    const dur = a.fin !== null ? ` · ${Math.max(1, Math.round((a.fin - a.inicio) / 1000))}s` : ''
+    // siempre hay sitio para dos renglones, para que todas las tarjetas midan lo mismo
+    renglones(a.descripcion, CW - 16, 9).forEach((r, j) => P(txt(cx + 8, cy + 75 + j * 11, r, { c: COLOR.dim, fs: 9 })))
+    const dur = a.fin !== null ? ` ${Math.max(1, Math.round((a.fin - a.inicio) / 1000))}s` : ''
     const estado = vivo
-      ? `${a.ultimaHerramienta ? `usando ${a.ultimaHerramienta}` : 'trabajando'} · ${a.herramientas} herr.`
-      : `${a.estado === 'completed' ? '✓ entregó' : a.estado === 'failed' ? '✗ falló' : '■ detenido'}${dur} · ${a.herramientas} herr.`
-    P(txt(cx + 8, cy + 90, cabe(estado, CW - 16, 9), { c: vivo ? COLOR.amarillo : cb, fs: 9 }))
+      ? `${a.ultimaHerramienta ? `usando ${a.ultimaHerramienta}` : 'trabajando'}`
+      : `${a.estado === 'completed' ? '✓ entregó' : a.estado === 'failed' ? '✗ falló' : '■ detenido'}${dur}`
+    // el conteo va a la derecha y con sitio propio: un nombre largo de herramienta no lo corta
+    const conteo = `${a.herramientas} herr.`
+    const cEstado = vivo ? COLOR.amarillo : cb
+    P(txt(cx + 8, cy + 101, cabe(estado, CW - 16 - (conteo.length + 1) * 5.4, 9), { c: cEstado, fs: 9 }))
+    P(txt(cx + CW - 8, cy + 101, conteo, { c: cEstado, fs: 9, a: 'end' }))
   })
 
   // ---- de vuelta al orquestador
   const VW = 300, VX = EX + (EW - VW) / 2, VY = EY + EH + 24, VH = 46
   const entregaReciente = ent !== null && ahora - ent.t < 8000
   P(enlace(EX + EW / 2, EY + EH, EX + EW / 2, VY - 2, COLOR.ok, entregaReciente, ahora))
-  P(caja(VX, VY, VW, VH, cOrq, { glow: entregaReciente }))
+  // actúa desde que llega una entrega hasta que el orquestador usa otra herramienta o
+  // termina el turno: mientras tanto titila, lento y tenue
+  const revisando = activo && ent !== null && !ent.atendida
+  P(caja(VX, VY, VW, VH, cOrq, { glow: entregaReciente || revisando }))
+  if (revisando) P(`<rect id="revisando" x="${VX + 1}" y="${VY + 1}" width="${VW - 2}" height="${VH - 2}" rx="3" fill="${cOrq}" opacity="0.1"><animate attributeName="opacity" values="0.02;0.2;0.02" dur="3s"${fase(ahora, 3)} repeatCount="indefinite"/></rect>`)
   P(cangrejo(VX + 10, VY + 10, 32, cOrq, entregaReciente ? 'salta' : 'quieto', ahora, ent?.t ?? 0))
   P(txt(VX + 52, VY + 19, 'de vuelta al orquestador', { c: cOrq, b: true }))
   P(txt(VX + 52, VY + 35, cabe(
@@ -393,7 +430,8 @@ export const construirMapa = (d: DatosMapa) => {
   // ---- historial del proyecto (izquierda, bajo el advisor; alto fijo)
   const IX = AX, IW = AW, IY = AY + AH + 24, IH = 172
   P(caja(IX, IY, IW, IH, COLOR.dim))
-  P(txt(IX + 10, IY + 20, 'HISTORIAL · proyecto', { b: true, fs: 12 }))
+  P(franja(IX, IY, IW, COLOR.dim))
+  P(txt(IX + 10, IY + 15, 'HISTORIAL · proyecto', { b: true, fs: 12 }))
   if (hist === null) {
     P(txt(IX + 10, IY + 37, 'sin historial aún', { c: COLOR.dim, fs: 10 }))
     P(txt(IX + 10, IY + 52, 'se guarda al terminar', { c: COLOR.dim, fs: 10 }))
@@ -425,9 +463,10 @@ export const construirMapa = (d: DatosMapa) => {
   const ultimas = reg.slice(-FILAS_REGISTRO)
   const RH = 28 + FILAS_REGISTRO * 15 + 6
   P(caja(RX, RY, RW, RH, COLOR.borde))
-  P(txt(RX + 10, RY + 17, 'registro de sesión', { c: COLOR.texto, b: true }))
+  P(franja(RX, RY, RW, COLOR.dim))
+  P(txt(RX + 10, RY + 15, 'registro de sesión', { c: COLOR.texto, b: true }))
   const aviso = avisoAjustes(reglas.invalidas)
-  if (aviso !== '') P(txt(RX + RW - 10, RY + 17, cabe(aviso, RW - 160, 10), { c: COLOR.err, fs: 10, a: 'end' }))
+  if (aviso !== '') P(txt(RX + RW - 10, RY + 15, cabe(aviso, RW - 160, 10), { c: COLOR.err, fs: 10, a: 'end' }))
   if (ultimas.length === 0) P(txt(RX + 10, RY + 38, 'vacío', { c: COLOR.dim, fs: 10 }))
   const tono = (t: Entrada['tono']) =>
     t === 'ok' ? COLOR.ok : t === 'error' ? COLOR.err : t === 'advisor' ? COLOR.adv : t === 'orq' ? COLOR.opus : t === 'regla' ? COLOR.amarillo : COLOR.haiku
@@ -449,7 +488,7 @@ export const construirMapa = (d: DatosMapa) => {
   P(`<text x="14" y="${SY + 16}" font-size="10">${
     est(subFam, corriendo.length > 0 ? 'trabajando' : 'quietos', corriendo.length > 0 ? COLOR.amarillo : COLOR.dim)
   }${est('subagentes', `${corriendo.length}/${totalInv}`, COLOR.haiku)}${
-    est('advisor', advAhora ? 'consultado' : adv.consultas > 0 ? 'esperando' : 'sin uso', COLOR.adv)
+    est('advisor', advEsteTurno ? 'consultado' : adv.consultas > 0 ? 'esperando' : 'sin uso', COLOR.adv)
   }${est('contexto', o.contextoPct !== null ? `${o.contextoPct}%` : '—', COLOR.herr)}</text>`)
 
   const H = SY + 28

@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import type { Agente, Historial, Orquestador, ResumenEjecucion } from '../types'
 import { agregar, claveProyecto, leerHistorial, leerIndice, normalizarRuta, registrarEnIndice, upsert, vacio } from './historial'
-import { COLOR, construirMapa, transcurrido } from './mapa-svg'
+import { COLOR, construirMapa, renglones, transcurrido } from './mapa-svg'
 import { familiaDeModelo, familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
 
 const PANE = {
@@ -149,6 +149,87 @@ test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', 
     },
   }).alto
   expect(lleno).toBe(vacio)
+})
+
+test('renglones reparte en dos, sin partir palabras, y corta lo que sobra', () => {
+  // 100 px con letra de 10 → 16 caracteres por renglón
+  expect(renglones('buscar atom', 100, 10)).toEqual(['buscar atom'])
+  expect(renglones('buscar usos de atom en registro', 100, 10)).toEqual(['buscar usos de', 'atom en registro'])
+  expect(renglones('buscar usos de atom en registro y tipos', 100, 10)).toEqual(['buscar usos de', 'atom en registr…'])
+  expect(renglones('unapalabralarguísimaquenocabe', 100, 10)).toEqual(['unapalabralarguí', 'simaquenocabe'])
+  expect(renglones('  ', 100, 10)).toEqual([])
+})
+
+test('las tarjetas quedan centradas dentro de su recuadro', () => {
+  const agente = (id: string): Agente => ({
+    id, tipo: 'Explore', descripcion: 'Buscar usos de "atom" en register.tsx y en los tipos', model: 'claude-haiku-5-5', origen: 'regla',
+    estado: 'en ejecución', inicio: 0, fin: null, herramientas: 12, ultimaHerramienta: 'browser_batch', segundoPlano: true,
+  })
+  const { svg } = construirMapa({
+    o: { model: 'claude-opus-5-5', effort: 'high', estado: 'pensando', herramientaActual: '', contextoPct: 10, contextoTokens: 1, ventana: 10, turnos: 1, cwd: 'D:/p' },
+    herrs: {}, ts: [], inv: {}, ags: ['a', 'b', 'c', 'd'].map(agente), reg: [], ent: null, todos: false, ahora: 1000, hist: null,
+    adv: { consultas: 0, ultima: null, pedidaPor: null, turnoConsulta: null },
+  })
+  const cajas = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="4"/g)]
+    .map(m => ({ x: Number(m[1]), y: Number(m[2]), w: Number(m[3]), h: Number(m[4]) }))
+  const tarjetas = cajas.filter(c => c.h === 109)
+  expect(tarjetas.length).toBe(4)
+  const y0 = tarjetas[0]?.y ?? 0
+  // el recuadro que las contiene: el que empieza 28 px arriba
+  const marco = cajas.find(c => c.y === y0 - 28)
+  if (marco === undefined) throw new Error('no se encontró el recuadro de agentes en ejecución')
+  const fila = tarjetas.filter(c => c.y === y0)
+  const izquierda = Math.min(...fila.map(c => c.x)) - marco.x
+  const derecha = marco.x + marco.w - Math.max(...fila.map(c => c.x + c.w))
+  expect(izquierda).toBe(8)
+  expect(derecha).toBe(8)
+  for (const c of tarjetas) expect(c.y + c.h).toBeLessThan(marco.y + marco.h)
+  // el conteo no se corta aunque la herramienta tenga un nombre largo
+  expect(svg).toContain('>12 herr.<')
+})
+
+test('"de vuelta al orquestador" titila solo mientras atiende una entrega', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('tool.call', () => ({ result: {} }))
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'a1' }))
+  on('agent.report', (_, e) => ({ text: e.text }))
+  const titila = async () => {
+    const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+    await panel.unmount()
+    return fuente.includes('id="revisando"')
+  }
+  const entregar = () => $.agent.report({ agentId: 'a1', subagentType: 'Explore', provider: ENGINE, status: 'completed', text: 'listo' })
+  const terminarTurno = (turnId: string) => $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ turnId: 't1', text: 'hola' } as never)
+  await $.agent.spawn({
+    tool_use_id: 't-1', prompt: 'tarea', description: 'buscar', subagentType: 'Explore',
+    provider: ENGINE, parentModel: 'claude-opus-5-5', background: true, fork: false,
+  })
+  expect(await titila()).toBe(false)
+  await entregar()
+  expect(await titila()).toBe(true)
+  // sigue con otra herramienta: ya la atendió
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(await titila()).toBe(false)
+
+  // una entrega atendida al cerrar el turno no vuelve a titilar en el siguiente
+  await entregar()
+  await terminarTurno('t1')
+  expect(await titila()).toBe(false)
+  await $.turn.start({ turnId: 't2', text: 'sigue' } as never)
+  expect(await titila()).toBe(false)
 })
 
 test('transcurrido muestra segundos y luego minutos', () => {
@@ -362,6 +443,65 @@ test('un segundo session.start no reinicia ni duplica nada', async ($, on) => {
   const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(String((await panel.find({ type: 'Svg' }))?.props.source ?? '')).toContain('AGENTES EN EJECUCIÓN · 1')
   await panel.unmount()
+})
+
+// Visto en una sesión real: un subagente llamó al advisor, la respuesta terminó sin el
+// resultado (sin `endedAt`) y lo llamó de nuevo; hubo una consulta y el mapa contó dos.
+// Además el paso llega cuando la consulta ya terminó: el orquestador puede estar ya
+// ejecutando otra herramienta, y el mapa no debe decir que sigue consultando.
+test('el advisor cuenta solo consultas con respuesta y no tapa lo que hace el orquestador', async ($, on) => {
+  mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-sonnet-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  let terminar = () => {}
+  const pendiente = new Promise<void>(resolve => { terminar = resolve })
+  on('tool.call', async () => {
+    await pendiente
+    return { result: {} }
+  })
+  const sinRespuesta = { id: 'a', name: 'advisor', input: {}, startedAt: 900_000 }
+  const conRespuesta = { id: 'b', name: 'advisor', input: {}, startedAt: 940_000, endedAt: 960_000 }
+  let usos: (typeof sinRespuesta | typeof conRespuesta)[] = []
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], serverToolUses: usos, stopReason: 'tool_use' as const, usage: null }
+  })
+  const paso = async (index: number, u: typeof usos, agentId?: string) => {
+    usos = u
+    const base = { turnId: 't1', index, model: 'claude-sonnet-5-5', messageCount: 1 }
+    for await (const _ of $.turn.step(agentId === undefined ? base : { ...base, agentId })) { /* sin trozos */ }
+  }
+  const dibujo = async () => {
+    const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+    await panel.unmount()
+    return fuente
+  }
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ turnId: 't1', text: 'hola' } as never)
+
+  await paso(0, [sinRespuesta], 'sub1')
+  const antes = await dibujo()
+  expect(antes).toContain('consultas 0')
+  expect(antes).not.toContain('consultado')
+
+  const herramienta = $.tool.call({ tool: 'Bash', command: 'ls' })
+  await paso(1, [conRespuesta])
+  const durante = await dibujo()
+  expect(durante).toContain('consultas 1')
+  expect(durante).toContain('pedida por principal')
+  expect(durante).toContain('consultado en este turno')
+  expect(durante).toContain('ahora: usando Bash…')
+  expect(durante).not.toContain('consulta al advisor…')
+
+  terminar()
+  await herramienta
 })
 
 test('una ejecución con -p no se guarda en el historial', async ($, on) => {

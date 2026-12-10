@@ -4,6 +4,22 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); l
 siguen [SemVer](https://semver.org/lang/es/). Mientras el mod esté en 0.x, una versión menor
 puede cambiar su comportamiento.
 
+## [0.2.1] - 2026-12-09
+
+### Cambiado
+
+- Cada recuadro del mapa resalta su título con una franja tenue de su color.
+- "De vuelta al orquestador" titila lento mientras el orquestador atiende una entrega.
+- Las tarjetas de los agentes reservan dos renglones para describir su tarea.
+
+### Corregido
+
+- La tercera tarjeta de cada fila ya no se sale del recuadro "Agentes en ejecución", y el
+  conteo de herramientas ya no se corta.
+- El contador del advisor ya no incluye las llamadas que se quedaron sin respuesta.
+- El mapa ya no dice "consulta al advisor…" cuando la consulta terminó: muestra lo que hace
+  el orquestador y marca "consultado en este turno" en la sección del advisor.
+
 ## [0.2.0] - 2026-12-09
 
 ### Agregado
@@ -34,5 +50,6 @@ puede cambiar su comportamiento.
   entregas y el registro de la sesión; reglas de modelo por tipo de agente (Opus planifica,
   Sonnet programa, Haiku explora).
 
+[0.2.1]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.1
 [0.2.0]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.0
 [0.1.0]: https://github.com/charlyrmz/agent-map-claude/commit/04157b3

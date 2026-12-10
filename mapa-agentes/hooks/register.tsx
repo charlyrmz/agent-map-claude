@@ -39,7 +39,7 @@ const invocaciones = atom({ plugin: 'mapa-agentes', key: 'invocaciones' } as con
 const agentes = atom({ plugin: 'mapa-agentes', key: 'agentes' } as const, [] as Agente[], { shape: 'agentes-2' })
 const advisor = atom({ plugin: 'mapa-agentes', key: 'advisor' } as const, { consultas: 0, ultima: null, pedidaPor: null, turnoConsulta: null } as Advisor, { shape: 'adv-2' })
 const registro = atom({ plugin: 'mapa-agentes', key: 'registro' } as const, [] as Entrada[], { shape: 'reg-2' })
-const entrega = atom({ plugin: 'mapa-agentes', key: 'entrega' } as const, null as Entrega, { shape: 'ent-2' })
+const entrega = atom({ plugin: 'mapa-agentes', key: 'entrega' } as const, null as Entrega, { shape: 'ent-3' })
 const verTodos = atom({ plugin: 'mapa-agentes', key: 'verTodos' } as const, false, { shape: 'ver-1' })
 // Si cambia el `shape` de un contador que se guarda en el historial (herramientas,
 // invocaciones, fallidos, advisor), cambia también el de `ejecucion`: si no, la misma
@@ -88,6 +88,10 @@ const medirContexto = async ($: EngineInterface) => {
   if (pct === null) return
   await update($, orq, (o): Orquestador => ({ ...o, contextoPct: pct, contextoTokens: u.context.tokens ?? o.contextoTokens, ventana: u.context.window }))
 }
+
+/** el orquestador ya siguió con otra cosa: "de vuelta al orquestador" deja de titilar */
+const atender = ($: EngineInterface) =>
+  update($, entrega, (x): Entrega => (x === null || x.atendida ? x : { ...x, atendida: true }))
 
 // Reloj del panel: cada segundo, si hay agentes en ejecución, vuelve a dibujarlo para
 // que su tiempo avance. Se arranca en el primer dibujo de cada carga del módulo: una
@@ -246,6 +250,7 @@ export const register: Register = (on, options) => {
     const r = await next(e)
     if (e.agentId === undefined) {
       await seguro(() => update($, orq, (o): Orquestador => ({ ...o, estado: 'en espera', herramientaActual: '' })))
+      await seguro(() => atender($))
       await seguro(() => medirContexto($))
       await seguro(() => guardarHistorial($))
     }
@@ -264,7 +269,9 @@ export const register: Register = (on, options) => {
       )
     }
     const r = yield* next(e)
-    const usos = (r.serverToolUses ?? []).filter(u => u.name === 'advisor')
+    // Sin `endedAt` la respuesta terminó antes que el resultado (el modelo suele llamarlo
+    // de nuevo): no hubo consejo, así que no cuenta como consulta.
+    const usos = (r.serverToolUses ?? []).filter(u => u.name === 'advisor' && u.endedAt !== undefined)
     if (usos.length > 0) {
       const principal = e.agentId === undefined
       await seguro(async () => {
@@ -272,11 +279,12 @@ export const register: Register = (on, options) => {
         const t = await $.clock.now()
         await update($, advisor, (a): Advisor => ({
           consultas: a.consultas + usos.length,
-          ultima: t,
+          ultima: usos[usos.length - 1]?.endedAt ?? t,
           pedidaPor: principal ? 'principal' : 'subagente',
           turnoConsulta: o.turnos,
         }))
-        if (principal) await update($, orq, (x): Orquestador => ({ ...x, estado: 'advisor' }))
+        // El estado del orquestador no se toca: el paso llega cuando la consulta ya terminó,
+        // y para entonces puede estar ejecutando otra herramienta.
         await anotar($, 'advisor', 'consultado', principal ? 'pedido por el orquestador' : 'pedido por un subagente', 'advisor')
       })
     }
@@ -290,6 +298,7 @@ export const register: Register = (on, options) => {
       if (agentId === undefined) {
         await update($, herramientas, m => ({ ...m, [tool]: (Object.hasOwn(m, tool) ? (m[tool] ?? 0) : 0) + 1 }))
         await update($, orq, (o): Orquestador => ({ ...o, estado: 'herramienta', herramientaActual: tool }))
+        await atender($)
       } else {
         await update($, agentes, list =>
           list.map(a => (a.id === agentId ? { ...a, herramientas: a.herramientas + 1, ultimaHerramienta: tool } : a)),
@@ -405,7 +414,7 @@ export const register: Register = (on, options) => {
       await update($, agentes, l =>
         l.map(a => (a.id === e.agentId ? { ...a, estado: estadoDeTarea(e.status), fin: ahora } : a)),
       )
-      await update($, entrega, (): Entrega => ({ tipo, descripcion: previo?.descripcion ?? '', estado: e.status, t: ahora, duracion }))
+      await update($, entrega, (): Entrega => ({ tipo, descripcion: previo?.descripcion ?? '', estado: e.status, t: ahora, duracion, atendida: false }))
       await anotar(
         $,
         tipo,

@@ -3,7 +3,7 @@ export type Familia = 'fable' | 'opus' | 'sonnet' | 'haiku' | 'otro'
 export type Orquestador = {
   model: string
   effort: string
-  estado: 'en espera' | 'pensando' | 'herramienta' | 'advisor'
+  estado: 'en espera' | 'pensando' | 'herramienta'
   herramientaActual: string
   contextoPct: number | null
   contextoTokens: number | null
@@ -50,7 +50,8 @@ export type Entrada = {
   tono: 'agente' | 'orq' | 'advisor' | 'ok' | 'error' | 'regla'
 }
 
-export type Entrega = { tipo: string; descripcion: string; estado: string; t: number; duracion: number } | null
+/** `atendida`: el orquestador ya siguió con otra herramienta o terminó el turno */
+export type Entrega = { tipo: string; descripcion: string; estado: string; t: number; duracion: number; atendida: boolean } | null
 
 /** Resumen de una ejecución del proceso, guardado en `$.store` (ver hooks/historial.ts). Solo conteos. */
 export type ResumenEjecucion = {
