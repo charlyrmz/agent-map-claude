@@ -4,6 +4,23 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); l
 siguen [SemVer](https://semver.org/lang/es/). Mientras el mod esté en 0.x, una versión menor
 puede cambiar su comportamiento.
 
+## [0.2.2] - 2026-12-10
+
+### Agregado
+
+- Ícono del mod.
+
+### Corregido
+
+- El historial guarda las sesiones de la app de escritorio. Antes solo guardaba las de la
+  terminal.
+- Dos ventanas abiertas en el mismo proyecto ya no se pisan el historial.
+
+### Cambiado
+
+- El historial es por repositorio: las subcarpetas y los worktrees suman al mismo proyecto.
+  Lo que ya tenías guardado se migra solo al abrir una sesión.
+
 ## [0.2.1] - 2026-12-09
 
 ### Cambiado
@@ -50,6 +67,7 @@ puede cambiar su comportamiento.
   entregas y el registro de la sesión; reglas de modelo por tipo de agente (Opus planifica,
   Sonnet programa, Haiku explora).
 
+[0.2.2]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.2
 [0.2.1]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.1
 [0.2.0]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.0
 [0.1.0]: https://github.com/charlyrmz/agent-map-claude/commit/04157b3

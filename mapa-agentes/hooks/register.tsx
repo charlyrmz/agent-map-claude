@@ -13,7 +13,20 @@ import type {
   ResumenEjecucion,
   TipoAgente,
 } from '../types'
-import { CLAVE_INDICE, agregar, claveProyecto, leerHistorial, leerIndice, registrarEnIndice, upsert } from './historial'
+import {
+  ARGV_GIT,
+  INDICE_V1,
+  agregar,
+  carpetaV1,
+  claveEjecucion,
+  clavesDe,
+  empaquetar,
+  leerEjecucion,
+  leerV1,
+  normalizarRuta,
+  proyectoDeGit,
+  sobrantes,
+} from './historial'
 import { COLOR, colorFamilia, construirMapa, favoritos, transcurrido } from './mapa-svg'
 import { avisoAjustes, familiaDeModelo, familiaNoRespetada, familiaPrevista, leerConfig, modeloCorto } from './reglas'
 
@@ -47,6 +60,7 @@ const verTodos = atom({ plugin: 'mapa-agentes', key: 'verTodos' } as const, fals
 const ejecucion = atom({ plugin: 'mapa-agentes', key: 'ejecucion' } as const, null as Ejecucion, { shape: 'ejec-2' })
 /** contador propio: la lista de agentes se recorta a 40 y contarlos ahí podría bajar */
 const fallidos = atom({ plugin: 'mapa-agentes', key: 'fallidos' } as const, 0, { shape: 'fall-1' })
+const proyecto = atom({ plugin: 'mapa-agentes', key: 'proyecto' } as const, '', { shape: 'proy-1' })
 const historial = atom({ plugin: 'mapa-agentes', key: 'historial' } as const, null as Agregado | null, { shape: 'hist-1' })
 
 const hora = (t: number) => {
@@ -121,36 +135,92 @@ const enFila = <T,>(fn: () => Promise<T>): Promise<T> => {
   return p
 }
 
-/** Guarda el resumen de la ejecución actual (upsert idempotente) y recalcula los totales. */
+/** El repositorio de la carpeta, o la carpeta misma si no está en uno (o no hay git). */
+const proyectoDe = async ($: EngineInterface, carpeta: string) => {
+  try {
+    const { exitCode, stdout } = await $.process.run([...ARGV_GIT], { cwd: carpeta, timeoutMs: 5000 })
+    const repo = exitCode === 0 ? proyectoDeGit(stdout) : null
+    if (repo !== null) return repo
+  } catch {
+    // sin git, o la carpeta ya no existe
+  }
+  return normalizarRuta(carpeta)
+}
+
+/** Se averigua una vez por sesión: si cambiara a la mitad, la ejecución contaría en dos proyectos. */
+const proyectoActual = async ($: EngineInterface) => {
+  const actual = await read($, proyecto)
+  if (actual !== '') return actual
+  const nuevo = await proyectoDe($, (await read($, orq)).cwd || (await $.session.cwd()))
+  await update($, proyecto, () => nuevo)
+  return nuevo
+}
+
+/**
+ * Pasa lo guardado por la v1 a una clave por ejecución. Escribe antes de borrar y se puede
+ * repetir: si otra ventana sigue con la versión anterior, lo que guarde entra en la próxima.
+ */
+const migrarV1 = async ($: EngineInterface) => {
+  const claves = await $.store.keys()
+  for (const clave of claves) {
+    const carpeta = carpetaV1(clave)
+    if (carpeta === null) continue
+    const destino = await proyectoDe($, carpeta)
+    for (const [id, r] of leerV1(await $.store.get(clave))) {
+      const ya = leerEjecucion(await $.store.get(claveEjecucion(destino, id)))
+      if (ya === null || ya.fin < r.fin) await $.store.set(claveEjecucion(destino, id), empaquetar(r))
+    }
+    await $.store.delete(clave)
+  }
+  if (claves.includes(INDICE_V1)) await $.store.delete(INDICE_V1)
+}
+
+/** Suma las ejecuciones guardadas del proyecto y las deja en el estado. */
+const cargarHistorial = async ($: EngineInterface, claves: readonly string[], proy: string) => {
+  const valores = await Promise.all(clavesDe(claves, proy).map(k => $.store.get(k)))
+  const lista = valores.map(leerEjecucion).filter(r => r !== null)
+  await update($, historial, () => (lista.length > 0 ? agregar(lista) : null))
+}
+
+/**
+ * ¿Hay alguien viendo la sesión? `isInteractive` de `session.start` no basta: es false en la
+ * app de escritorio, que usa el SDK. Lo que distingue a `claude -p` es que no se dibuja en
+ * ninguna superficie. Una vez que es sí, se queda: al cerrar, la app ya pudo irse.
+ */
+const seVe = async ($: EngineInterface, interactiva: boolean) => {
+  if (interactiva) return true
+  if ((await $.session.surfaces()).length === 0) return false
+  await update($, ejecucion, x => (x === null ? x : { ...x, interactiva: true }))
+  return true
+}
+
+/** Guarda el resumen de la ejecución actual (idempotente) y recalcula los totales. */
 const guardarHistorial = ($: EngineInterface) =>
   enFila(async () => {
-    const o = await read($, orq)
-    const cwd = o.cwd || (await $.session.cwd())
     const ej = await ejecucionActual($)
-    if (!ej.interactiva) return
+    if (!(await seVe($, ej.interactiva))) return
+    const proy = await proyectoActual($)
     const resumen: ResumenEjecucion = {
       sesion: ej.sesion,
       inicio: ej.inicio,
       fin: await $.clock.now(),
-      modelo: o.model,
+      modelo: (await read($, orq)).model,
       herramientas: await read($, herramientas),
       agentes: await read($, invocaciones),
       fallidos: await read($, fallidos),
       advisor: (await read($, advisor)).consultas,
     }
-    const clave = claveProyecto(cwd)
-    const h = upsert(leerHistorial(await $.store.get(clave)), ej.id, resumen)
+    const propia = claveEjecucion(proy, ej.id)
     try {
-      await $.store.set(clave, h)
-      const { indice, borrar } = registrarEnIndice(leerIndice(await $.store.get(CLAVE_INDICE)), clave, resumen.fin)
-      await $.store.set(CLAVE_INDICE, indice)
-      for (const k of borrar) await $.store.delete(k)
+      await migrarV1($)
+      await $.store.set(propia, empaquetar(resumen))
+      for (const k of sobrantes(await $.store.keys(), propia)) await $.store.delete(k)
     } catch (err) {
       // el store rechaza, p. ej., si pasa de 4 MiB: que se vea en el registro, no en silencio
       $.ui.log(`mapa-agentes: no se pudo guardar el historial: ${String(err)}`)
       throw err
     }
-    await update($, historial, () => agregar(h))
+    await cargarHistorial($, await $.store.keys(), proy)
   })
 
 const estadoDeTarea = (s: string): Agente['estado'] =>
@@ -197,8 +267,10 @@ export const register: Register = (on, options) => {
       const sesion = await $.session.id()
       const inicio = await $.clock.now()
       await update($, ejecucion, prev => prev ?? { id: `${sesion}:${inicio}`, sesion, inicio, interactiva: e.isInteractive })
-      const h = leerHistorial(await $.store.get(claveProyecto(e.cwd)))
-      await update($, historial, () => (Object.keys(h.ejecuciones).length > 0 ? agregar(h) : null))
+      await enFila(async () => {
+        await migrarV1($)
+        await cargarHistorial($, await $.store.keys(), await proyectoActual($))
+      })
     })
     void $.ui.open({ id: PANE, title: TITULO }).catch(() => undefined)
     return r

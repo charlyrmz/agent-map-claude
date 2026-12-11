@@ -65,9 +65,6 @@ export type ResumenEjecucion = {
   advisor: number
 }
 
-/** Lo que se guarda por proyecto; `v` es la versión del esquema. */
-export type Historial = { v: number; ejecuciones: Record<string, ResumenEjecucion> }
-
 /** Totales del proyecto, calculados al leer. */
 export type Agregado = {
   sesiones: number
@@ -81,8 +78,8 @@ export type Agregado = {
 }
 
 /**
- * La ejecución del proceso actual: `id` = sessionId + hora de inicio. `interactiva` es
- * false en `claude -p` y el SDK, que no se guardan en el historial.
+ * La ejecución del proceso actual: `id` = sessionId + hora de inicio. `interactiva`: la
+ * sesión se dibuja en algún lado (terminal, escritorio…); `claude -p` no, y no se guarda.
  */
 export type Ejecucion = { id: string; sesion: string; inicio: number; interactiva: boolean } | null
 
@@ -99,6 +96,7 @@ declare module 'claude-code' {
       entrega: Shaped<Entrega>
       verTodos: Shaped<boolean>
       ejecucion: Shaped<Ejecucion>
+      proyecto: Shaped<string>
       fallidos: Shaped<number>
       historial: Shaped<Agregado | null>
     }

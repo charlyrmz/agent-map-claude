@@ -1,5 +1,7 @@
 # Mapa de agentes para Claude Code
 
+<img src="docs/icono.svg" alt="Cangrejo en pixel art que sostiene un mapa" width="128">
+
 Mod de Claude Code que añade un panel lateral con el trabajo agéntico **en vivo**: qué
 hace el orquestador, qué herramientas usa, qué subagentes lanza, con qué modelo corre
 cada uno, cuándo entregan y qué queda en el registro de la sesión. Existe para que la
@@ -27,8 +29,8 @@ flowchart LR
     M[Motor de Claude Code] -- eventos --> H[hooks<br/>register.tsx]
     H -- agent.spawn --> R[reglas.ts<br/>elige el modelo]
     R -- modelo --> M
-    H -- update --> S[(estado de la sesión<br/>12 átomos)]
-    H -- upsert por turno --> D[($.store<br/>historial por proyecto)]
+    H -- update --> S[(estado de la sesión<br/>13 átomos)]
+    H -- guarda por turno --> D[($.store<br/>historial por proyecto)]
     D -- totales --> S
     S -- read --> U[ui.render del panel]
     U -- escritorio --> V[mapa-svg.ts<br/>SVG animado]
@@ -44,15 +46,15 @@ panel se vuelve a dibujar cada vez que cambia un valor que leyó.
 ├── .claude-plugin/marketplace.json  # hace del repo un marketplace: /plugin install
 ├── .github/workflows/ci.yml         # valida el mod y corre sus pruebas en cada push
 ├── CHANGELOG.md                     # cambios de cada versión
-├── docs/mapa_agentes.gif            # animación del panel en una sesión real
+├── docs/                            # GIF del panel en una sesión real, ícono y portada
 └── mapa-agentes/                    # el mod
-    ├── .claude-plugin/plugin.json   # manifiesto: nombre, versión, contrato de tipos
+    ├── .claude-plugin/              # manifiesto (nombre, versión, opciones) e ícono
     ├── hooks/
     │   ├── hooks.json               # declara el módulo de hooks
     │   ├── register.tsx             # hooks de eventos, reglas al lanzar y dibujo del panel
     │   ├── reglas.ts                # tipo de agente → familia de modelo; nombres cortos
     │   ├── mapa-svg.ts              # construye el mapa SVG y el cangrejo en pixel art
-    │   ├── historial.ts             # historial por proyecto: validar, upsert, retención, agregados
+    │   ├── historial.ts             # historial por proyecto: claves, validación, retención, totales
     │   └── mapa.test.tsx            # pruebas con el motor real (claude plugin test)
     └── types/index.d.ts             # contrato del estado y del historial guardado
 ```
@@ -247,20 +249,40 @@ plugin con un tope de 4 MiB, con estas decisiones:
 | Decisión | Por qué |
 |---|---|
 | Grano: una **ejecución** del proceso (`sessionId:inicio`), no una sesión | `claude --resume` repite el `sessionId` con los contadores en cero: con la sesión como clave, la reanudación sobrescribiría lo anterior con números menores |
-| Clave `historial:<ruta normalizada>` | el store es global al plugin; en Windows `D:\X` y `d:/x` son la misma carpeta |
-| Upsert idempotente al terminar cada turno, al entregar un agente y al cerrar | si el proceso muere se pierde a lo sumo el turno en curso; guardar dos veces no duplica |
-| Guardados en fila | un turno que termina y un agente que entrega leerían el mismo valor y el último en escribir podría llevar datos viejos |
+| **Una clave por ejecución:** `ejec:<proyecto>\|<sessionId>:<inicio>` | cada proceso escribe solo la suya, así que dos ventanas no se pisan |
+| El proyecto es el **repositorio**, no la carpeta (`git rev-parse --git-common-dir`) | abrir una subcarpeta o un worktree suma al mismo historial; fuera de git, es la carpeta |
+| Guardado idempotente al terminar cada turno, al entregar un agente y al cerrar | si el proceso muere se pierde a lo sumo el turno en curso; guardar dos veces no duplica |
+| Guardados en fila dentro del proceso | un turno que termina y un agente que entrega podrían escribir a la vez, y el último llevar datos viejos |
 | Se guarda el detalle y se agrega al leer | otra métrica sale de los mismos datos, sin migrar nada |
-| Versión del esquema (`v: 1`) y validación por entrada | una entrada mal formada se descarta sola, sin bloquear el historial |
-| Retención: 50 ejecuciones por proyecto y 30 proyectos (índice global) | unos 1.5 MB en el peor caso, lejos del tope; un `set` rechazado se anota en el registro en vez de perderse en silencio |
+| Versión del esquema (`v: 2`) y validación por clave | un valor mal formado se ignora solo, sin bloquear el historial |
+| Retención: 50 ejecuciones por proyecto y 30 proyectos | unos 1.5 MB en el peor caso, lejos del tope. La clave lleva el proyecto y la hora de inicio, así que se decide sin leer los valores ni mantener un índice |
 | Solo conteos | ni prompts, ni descripciones, ni resultados en un archivo que no se borra |
 
+**Por qué una clave por ejecución.** La primera versión guardaba todo el proyecto bajo una
+clave: leer, agregar y escribir. Entre la lectura y la escritura, otra ventana puede guardar
+lo suyo y se pierde (*lost update*). Lo medí con tres procesos reales de Claude Code que
+escribieron 25 registros cada uno al mismo tiempo, una carga mucho mayor que la normal:
+
+| Diseño | Registros escritos | Conservados |
+|---|---|---|
+| clave compartida, con lectura y escritura | 75 | 27 |
+| clave propia | 75 | 75 |
+
+Leer las 50 claves de un proyecto tomó entre 21 y 58 ms en esa prueba. La API tiene además
+escrituras condicionales (`ifVersion`), que permitirían conservar la clave compartida, pero
+no están en la 2.1.332 y obligarían a subir la versión mínima.
+
+**Migración.** Al abrir una sesión, lo guardado por la v1 pasa a las claves nuevas: escribe
+antes de borrar, conserva lo más reciente y se puede repetir, por si otra ventana sigue con
+la versión anterior.
+
+**Qué sesiones se guardan.** Las corridas con `claude -p` no. El primer filtro usaba
+`isInteractive` de `session.start`, que también es falso en la app de escritorio porque usa
+el SDK: ninguna de sus sesiones se guardaba. Ahora se pregunta si la sesión se dibuja en
+alguna superficie (`$.session.surfaces()`), que con `-p` está vacío.
+
 `/clear` y una reanudación dentro del proceso cambian el `sessionId` sin `session.start`:
-el hook de `session.end` guarda, cierra la ejecución y pone los contadores en cero. Las
-corridas con `claude -p` no se guardan. Una revisión independiente (agente `reviewer`)
-encontró cuatro de estos casos antes del commit, y cada uno tiene su prueba: una entrega
-fallida y un fin de turno a la vez no se pisan, lo posterior a `/clear` es otra ejecución
-(la prueba falla si se quita el reinicio) y una corrida con `-p` no escribe nada.
+el hook de `session.end` guarda, cierra la ejecución y pone los contadores en cero.
 
 ### El advisor se cuenta por respuestas, no por llamadas
 
@@ -344,7 +366,8 @@ de `~/.claude/settings.json`
 "CLAUDE_CODE_PLUGIN_DIR_WATCH": "1"
 ```
 
-Cada archivo que guardes se recarga solo en las sesiones abiertas.
+Cada archivo que guardes se recarga solo en las sesiones abiertas. Si hay un turno en curso,
+la recarga espera a que termine: un cambio en `turn.complete` se nota hasta el turno siguiente.
 
 **Pruebas:**
 
@@ -374,12 +397,9 @@ tipos puesto a propósito en una copia del repo:
 | `claude plugin validate mapa-agentes` | sí, como aviso | 0: el CI no fallaría |
 | `claude plugin validate --strict mapa-agentes` | sí | 1 |
 
-El aviso del ícono que falta es del catálogo de plugins y `--strict` no lo cuenta.
-
 ## Próximos pasos
 
-- Historial: usar la raíz del repositorio como proyecto en lugar del cwd exacto, y una
-  clave por ejecución para que dos ventanas en el mismo proyecto no compartan escritura.
+- Probar las reglas de modelo con teammates reales.
 
 ## Cómo se construyó
 

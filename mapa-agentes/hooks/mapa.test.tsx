@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import type { Agente, Historial, Orquestador, ResumenEjecucion } from '../types'
-import { agregar, claveProyecto, leerHistorial, leerIndice, normalizarRuta, registrarEnIndice, upsert, vacio } from './historial'
+import type { On } from 'claude-code'
+import type { Agente, Orquestador, ResumenEjecucion } from '../types'
+import { agregar, claveEjecucion, clavesDe, empaquetar, leerEjecucion, leerV1, normalizarRuta, partesDeClave, proyectoDeGit, sobrantes } from './historial'
 import { COLOR, construirMapa, renglones, transcurrido } from './mapa-svg'
 import { familiaDeModelo, familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
 
@@ -275,27 +276,45 @@ const resumen = (sesion: string, fin: number, extra: Partial<ResumenEjecucion> =
   herramientas: { Bash: 2 }, agentes: { explorer: 1 }, fallidos: 0, advisor: 0, ...extra,
 })
 
-test('historial: rutas, validación, upsert idempotente, retención y agregados', () => {
+/** El store como el JSON del plugin, a la vista de la prueba, y el git de cada carpeta. */
+const conStore = (on: On, store: Record<string, unknown>, git: Record<string, string> = {}) => {
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', (_, e) => ((store[e.key] = JSON.parse(JSON.stringify(e.value))), { value: undefined }))
+  on('store.delete', (_, e) => (delete store[e.key], { value: undefined }))
+  on('store.keys', () => ({ value: Object.keys(store) }))
+  on('process.run', (_, e) => {
+    const comun = git[normalizarRuta(e.init?.cwd ?? '')]
+    return { value: { exitCode: comun === undefined ? 128 : 0, stdout: comun === undefined ? '' : `${comun}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+}
+
+test('historial: rutas, claves, validación, retención y agregados', () => {
   expect(normalizarRuta('D:\\Workspace\\Proyecto\\')).toBe('d:/workspace/proyecto')
-  expect(claveProyecto('D:/workspace/proyecto')).toBe(claveProyecto('d:\\workspace\\proyecto'))
   expect(normalizarRuta('/home/Carlos/x/')).toBe('/home/Carlos/x')
 
-  // una versión desconocida o basura cuentan como vacío
-  expect(leerHistorial(undefined)).toEqual(vacio())
-  expect(leerHistorial({ v: 99, ejecuciones: {} })).toEqual(vacio())
-  expect(leerHistorial('basura')).toEqual(vacio())
+  // el proyecto es el repositorio; un submódulo o un bare conservan su propia carpeta
+  expect(proyectoDeGit('D:/Workspace/Proyecto/.git\n')).toBe('d:/workspace/proyecto')
+  expect(proyectoDeGit('/x/super/.git/modules/sub\n')).toBe('/x/super/.git/modules/sub')
+  expect(proyectoDeGit('\n')).toBe(null)
 
-  // guardar dos veces la misma ejecución no la duplica
-  let h: Historial = vacio()
-  h = upsert(h, 's1:0', resumen('s1', 10))
-  h = upsert(h, 's1:0', resumen('s1', 20, { herramientas: { Bash: 5 } }))
-  expect(Object.keys(h.ejecuciones)).toEqual(['s1:0'])
-  expect(h.ejecuciones['s1:0']?.herramientas.Bash).toBe(5)
+  // una ruta de Linux puede llevar "|" sin confundirse con otra
+  const rara = claveEjecucion('/a|b', 's1:7')
+  expect(partesDeClave(rara)).toEqual({ proyecto: '/a|b', inicio: 7 })
+  expect(clavesDe([rara, claveEjecucion('/a', 's2:8'), 'otra'], '/a')).toEqual(['ejec:/a|s2:8'])
+
+  // otra versión, basura o una forma incompleta cuentan como si no existiera
+  expect(leerEjecucion(empaquetar(resumen('s1', 10)))).toEqual(resumen('s1', 10))
+  for (const malo of [undefined, 'basura', { v: 99, resumen: resumen('s1', 10) }, { v: 2, resumen: { sesion: 's2' } }, { v: 2, resumen: { ...resumen('s3', 1), fin: 'ayer' } }])
+    expect(leerEjecucion(malo)).toBe(null)
+  expect(leerV1({ v: 1, ejecuciones: { ok: resumen('s1', 10), malo: { sesion: 's2' } } }).map(([id]) => id)).toEqual(['ok'])
+  expect(leerV1({ v: 99, ejecuciones: {} })).toEqual([])
 
   // una reanudación (misma sesión, otra ejecución) suma; las sesiones se cuentan distintas
-  h = upsert(h, 's1:500', resumen('s1', 600, { herramientas: { Read: 3 }, agentes: { reviewer: 2 } }))
-  h = upsert(h, 's2:900', resumen('s2', 1000, { fallidos: 1 }))
-  const a = agregar(h)
+  const a = agregar([
+    resumen('s1', 20, { herramientas: { Bash: 5 } }),
+    resumen('s1', 600, { herramientas: { Read: 3 }, agentes: { reviewer: 2 } }),
+    resumen('s2', 1000, { fallidos: 1 }),
+  ])
   expect(a.sesiones).toBe(2)
   expect(a.ejecuciones).toBe(3)
   expect(a.llamadas).toBe(5 + 3 + 2)
@@ -303,36 +322,34 @@ test('historial: rutas, validación, upsert idempotente, retención y agregados'
   expect(a.subagentes).toBe(4)
   expect(a.fallidos).toBe(1)
   expect(a.topAgentes[0]).toEqual(['explorer', 2])
-
-  // una entrada mal formada se descarta sin perder las demás
-  const sucio = leerHistorial({ v: 1, ejecuciones: { ok: resumen('s1', 10), malo: { sesion: 's2' }, nan: { ...resumen('s3', 1), fin: 'ayer' } } })
-  expect(Object.keys(sucio.ejecuciones)).toEqual(['ok'])
-
   // un nombre que existe en Object.prototype se cuenta como cualquier otro
-  expect(agregar(upsert(vacio(), 'x', resumen('s', 1, { agentes: { constructor: 2 } }))).topAgentes).toEqual([['constructor', 2]])
+  expect(agregar([resumen('s', 1, { agentes: { constructor: 2 } })]).topAgentes).toEqual([['constructor', 2]])
 
-  // índice global: con el tope, sobra el proyecto con la actividad más vieja
-  const { indice, borrar } = registrarEnIndice({ 'historial:a': 1, 'historial:b': 3 }, 'historial:c', 2, 2)
-  expect(indice).toEqual({ 'historial:b': 3, 'historial:c': 2 })
-  expect(borrar).toEqual(['historial:a'])
-  expect(leerIndice({ 'historial:a': 1, otra: 2, 'historial:b': 'x' })).toEqual({ 'historial:a': 1 })
-
-  // retención: quedan las más recientes por fin
-  let r: Historial = vacio()
-  for (let i = 0; i < 8; i++) r = upsert(r, `s${i}:0`, resumen(`s${i}`, i), 5)
-  expect(Object.keys(r.ejecuciones).sort()).toEqual(['s3:0', 's4:0', 's5:0', 's6:0', 's7:0'])
+  // retención: sobran las ejecuciones más viejas y los proyectos sin abrir hace más tiempo
+  const k = (p: string, i: number) => claveEjecucion(p, `s:${i}`)
+  expect(sobrantes([k('/a', 1), k('/a', 3), k('/a', 2)], k('/a', 3), 2)).toEqual([k('/a', 1)])
+  expect(sobrantes([k('/a', 1), k('/b', 3), k('/c', 2), 'otra'], k('/b', 3), 5, 2)).toEqual([k('/a', 1)])
+  // la propia nunca sobra, aunque la sesión lleve abierta más que las demás
+  expect(sobrantes([k('/a', 1), k('/a', 3), k('/a', 2)], k('/a', 1), 2)).toEqual([k('/a', 2)])
 })
 
 // De punta a punta: carga lo guardado en sesiones anteriores, guarda la ejecución al
 // terminar cada turno sin duplicarla y el panel muestra los totales del proyecto.
 test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => {
-  const clave = claveProyecto('D:/workspace/proyecto')
-  const previo: Historial = { v: 1, ejecuciones: { 's0:0': resumen('s0', 50, { herramientas: { Read: 10 }, agentes: { explorer: 2 } }) } }
-  // store en memoria propio (como el JSON del plugin) para poder inspeccionar lo guardado
-  const store: Record<string, unknown> = { [clave]: previo }
-  on('store.get', (_, e) => ({ value: store[e.key] }))
-  on('store.set', (_, e) => ((store[e.key] = JSON.parse(JSON.stringify(e.value))), { value: undefined }))
-  on('store.delete', (_, e) => (delete store[e.key], { value: undefined }))
+  const P = 'd:/workspace/proyecto'
+  // lo que dejó la v1: una clave por carpeta (la del proyecto y la de un worktree) y el índice
+  const previo = resumen('s0', 50, { herramientas: { Read: 10 }, agentes: { explorer: 2 } })
+  const enWorktree = resumen('w0', 40, { herramientas: { Read: 1 }, agentes: {} })
+  const ajeno = resumen('z0', 30)
+  const store: Record<string, unknown> = {
+    [`historial:${P}`]: { v: 1, ejecuciones: { 's0:0': previo } },
+    'historial:d:/otra/rama': { v: 1, ejecuciones: { 'w0:0': enWorktree } },
+    'historial:d:/ajeno': { v: 1, ejecuciones: { 'z0:0': ajeno } },
+    'historial-indice': { [`historial:${P}`]: 50 },
+  }
+  const ejec = (id: string) => leerEjecucion(store[claveEjecucion(P, id)])
+  // la sesión se abre en una subcarpeta; el worktree comparte el .git
+  conStore(on, store, { [P]: 'D:/workspace/Proyecto/.git', [`${P}/src`]: 'D:/workspace/Proyecto/.git', 'd:/otra/rama': 'D:/workspace/Proyecto/.git' })
   const reloj = mock.clock(on, { now: 1_000_000 })
   let sesionId = 's1'
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
@@ -348,27 +365,29 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
   on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'a1' }))
   on('agent.report', (_, e) => ({ text: e.text }))
 
-  await $.session.start({ cwd: 'D:\\workspace\\proyecto', surface: 'desktop', isInteractive: true })
+  await $.session.start({ cwd: 'D:\\workspace\\proyecto\\src', surface: 'desktop', isInteractive: true })
+  // la v1 se migra al abrir: el worktree suma al repositorio y lo ajeno queda aparte
+  expect(Object.keys(store).sort()).toEqual([claveEjecucion('d:/ajeno', 'z0:0'), claveEjecucion(P, 's0:0'), claveEjecucion(P, 'w0:0')])
+  expect(ejec('s0:0')).toEqual(previo)
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   await $.tool.call({ tool: 'Bash', command: 'pwd' })
   const turno = { answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' as const }
   await $.turn.complete(turno)
   await $.turn.complete({ ...turno, turnId: 't2' })
 
-  const guardado = leerHistorial(store[clave])
-  expect(Object.keys(guardado.ejecuciones).sort()).toEqual(['s0:0', 's1:1000000'])
-  expect(guardado.ejecuciones['s1:1000000']?.herramientas).toEqual({ Bash: 2 })
+  expect(clavesDe(Object.keys(store), P).length).toBe(3)
+  expect(ejec('s1:1000000')?.herramientas).toEqual({ Bash: 2 })
 
   const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
   expect(fuente).toContain('HISTORIAL · proyecto')
-  expect(fuente).toContain('sesiones 2')
-  expect(fuente).toContain('llamadas (orq.) 12')
+  expect(fuente).toContain('sesiones 3')
+  expect(fuente).toContain('llamadas (orq.) 13')
   expect(fuente).toContain('>explorer<')
   await panel.unmount()
 
   const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await term.find({ type: 'Text', text: /12 llamadas del orquestador · 6\/sesión/ }))?.text).toBeTruthy()
+  expect((await term.find({ type: 'Text', text: /13 llamadas del orquestador · 4\/sesión/ }))?.text).toBeTruthy()
   await term.unmount()
 
   // un agente que falla se cuenta; dos guardados a la vez (entrega y fin de turno) no se pisan
@@ -380,7 +399,7 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
     $.agent.report({ agentId: 'a1', subagentType: 'explorer', provider: ENGINE, status: 'failed', text: 'x' }),
     $.turn.complete({ ...turno, turnId: 't3' }),
   ])
-  const tras = leerHistorial(store[clave]).ejecuciones['s1:1000000']
+  const tras = ejec('s1:1000000')
   expect(tras?.fallidos).toBe(1)
   expect(tras?.agentes).toEqual({ explorer: 1 })
 
@@ -390,12 +409,17 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
   await reloj.advance(5000)
   await $.tool.call({ tool: 'Read', file_path: '/b.txt' })
   await $.turn.complete({ ...turno, turnId: 't4' })
-  const final = leerHistorial(store[clave])
-  expect(Object.keys(final.ejecuciones).sort()).toEqual(['s0:0', 's1:1000000', 's2:1005000'])
-  expect(final.ejecuciones['s1:1000000']?.herramientas).toEqual({ Bash: 2 })
-  expect(final.ejecuciones['s2:1005000']?.herramientas).toEqual({ Read: 1 })
-  expect(final.ejecuciones['s2:1005000']?.fallidos).toBe(0)
-  expect(store['historial-indice']).toEqual({ [clave]: 1_005_000 })
+  expect(clavesDe(Object.keys(store), P).length).toBe(4)
+  expect(ejec('s1:1000000')?.herramientas).toEqual({ Bash: 2 })
+  expect(ejec('s2:1005000')?.herramientas).toEqual({ Read: 1 })
+  expect(ejec('s2:1005000')?.fallidos).toBe(0)
+
+  // una ventana con la versión anterior vuelve a escribir en la v1: entra lo más nuevo, no lo viejo
+  store[`historial:${P}`] = { v: 1, ejecuciones: { 's0:0': { ...previo, fin: 60, fallidos: 3 }, 'w0:0': { ...enWorktree, fin: 1, fallidos: 9 } } }
+  await $.turn.complete({ ...turno, turnId: 't5' })
+  expect(ejec('s0:0')?.fallidos).toBe(3)
+  expect(ejec('w0:0')?.fallidos).toBe(0)
+  expect(store[`historial:${P}`]).toBe(undefined)
 })
 
 // Desde Claude Code 2.1.334 un mod puede recibir `session.start` dos veces en la misma
@@ -403,8 +427,7 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
 // rechace registrar otra vez el comando.
 test('un segundo session.start no reinicia ni duplica nada', async ($, on) => {
   const store: Record<string, unknown> = {}
-  on('store.get', (_, e) => ({ value: store[e.key] }))
-  on('store.set', (_, e) => ((store[e.key] = JSON.parse(JSON.stringify(e.value))), { value: undefined }))
+  conStore(on, store)
   const reloj = mock.clock(on, { now: 1_000_000 })
   let registros = 0
   on('command.register', () => {
@@ -435,10 +458,11 @@ test('un segundo session.start no reinicia ni duplica nada', async ($, on) => {
   await $.tool.call({ tool: 'Bash', command: 'pwd' })
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
 
-  const { ejecuciones } = leerHistorial(store[claveProyecto(inicio.cwd)])
-  expect(Object.keys(ejecuciones)).toEqual(['s1:1000000'])
-  expect(ejecuciones['s1:1000000']?.herramientas).toEqual({ Bash: 2 })
-  expect(ejecuciones['s1:1000000']?.agentes).toEqual({ explorer: 1 })
+  // sin git (exitCode 128) el proyecto es la carpeta
+  const clave = claveEjecucion('d:/workspace/proyecto', 's1:1000000')
+  expect(Object.keys(store)).toEqual([clave])
+  expect(leerEjecucion(store[clave])?.herramientas).toEqual({ Bash: 2 })
+  expect(leerEjecucion(store[clave])?.agentes).toEqual({ explorer: 1 })
 
   const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(String((await panel.find({ type: 'Svg' }))?.props.source ?? '')).toContain('AGENTES EN EJECUCIÓN · 1')
@@ -504,10 +528,15 @@ test('el advisor cuenta solo consultas con respuesta y no tapa lo que hace el or
   await herramienta
 })
 
-test('una ejecución con -p no se guarda en el historial', async ($, on) => {
+// La app de escritorio usa el SDK: `session.start` llega igual que con `claude -p` (sin
+// superficie y con isInteractive false), y la app se conecta después. Filtrar por
+// isInteractive dejó sin guardar todas las sesiones de escritorio.
+test('-p no se guarda en el historial; la app de escritorio sí', async ($, on) => {
   const store: Record<string, unknown> = {}
-  on('store.get', (_, e) => ({ value: store[e.key] }))
-  on('store.set', (_, e) => ((store[e.key] = e.value), { value: undefined }))
+  conStore(on, store)
+  let superficies: 'desktop'[] = []
+  on('session.surfaces', () => ({ value: superficies }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   mock.clock(on, { now: 5 })
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -523,6 +552,17 @@ test('una ejecución con -p no se guarda en el historial', async ($, on) => {
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
   expect(Object.keys(store)).toEqual([])
+
+  superficies = ['desktop']
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+  const clave = claveEjecucion('d:/workspace/proyecto', 'p1:5')
+  expect(leerEjecucion(store[clave])?.herramientas).toEqual({ Bash: 1 })
+
+  // al cerrar, la app ya se fue: el último guardado no se pierde
+  superficies = []
+  await $.tool.call({ tool: 'Bash', command: 'pwd' })
+  await $.session.end({ reason: 'other', sessionId: 'p1', resume: { id: 'p1' } })
+  expect(leerEjecucion(store[clave])?.herramientas).toEqual({ Bash: 2 })
 })
 
 // ---------------------------------------------------------------- reglas desde /config
