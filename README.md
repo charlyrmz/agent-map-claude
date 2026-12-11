@@ -125,7 +125,15 @@ corrido con y sin el mod. El modelo se lee en `workflow_progress[].model` del
 | Sin el mod (control) | `claude-haiku-5-5`: hereda el del orquestador |
 | Con el mod | `claude-sonnet-5-5`: la regla de `general-purpose` |
 
-Los teammates siguen el mismo camino según los tipos de la API, pero falta una prueba real.
+Prueba real con un teammate (2.1.345, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`). Solo existen
+en sesiones interactivas, así que no se pueden probar con `claude -p`. El líder corría en
+Haiku y lanzó un `general-purpose` sin indicar modelo; el modelo es el que respondió, según
+la transcripción del teammate:
+
+| Corrida | Modelo del teammate |
+|---|---|
+| Sin el mod (control) | `claude-haiku-5-5`: hereda el del líder |
+| Con el mod | `claude-sonnet-5-5`: la regla de `general-purpose` |
 
 ### Por qué un hook, y no una regla `deny` ni `CLAUDE_CODE_SUBAGENT_MODEL`
 
@@ -318,6 +326,19 @@ versiones sin guardar las sesiones de escritorio sin dar ninguna señal. Ahora h
 | El registro muestra en rojo `error · <qué> · <motivo>`, una vez por fallo | una excepción en cualquier hook |
 | El historial dice `guardado 20:29:43`, `✗ no se guardó` o `sesión sin guardar aún` | también lo que **no** da error, como un filtro que descarta la sesión: pasa a ámbar si ya terminó un turno sin guardar |
 
+### Un teammate entrega en cada turno
+
+Un subagente termina y el motor lanza `agent.report`. Un teammate no: sigue vivo entre turnos,
+esperando mensajes, y para él ese evento no existe. La prueba real lo destapó: su tarjeta se
+habría quedado "en ejecución" toda la sesión. Por eso su tarjeta sigue a sus turnos
+(`turn.start` y `turn.complete` con su `agentId`). En una sesión real con dos mensajes:
+
+| Momento | Tarjeta |
+|---|---|
+| Responde al primer mensaje | `✓ entregó 5s` |
+| Recibe el segundo, 4 s después | vuelve a "en ejecución", con el tiempo desde cero |
+| Responde | `✓ entregó 3s` |
+
 ### El estado se versiona con `shape`
 
 Una recarga en caliente conserva `$.state`, pero el código nuevo puede esperar otra forma
@@ -411,7 +432,9 @@ tipos puesto a propósito en una copia del repo:
 
 ## Próximos pasos
 
-- Probar las reglas de modelo con teammates reales.
+- Probar Opus con Fable como advisor y medir cuánto cuesta cada consulta.
+- Distinguir las consultas al advisor que fallaron: hoy el motor no le pasa el resultado al
+  hook (`serverToolUses` trae nombre, entrada y horas), así que una con error también cuenta.
 
 ## Cómo se construyó
 

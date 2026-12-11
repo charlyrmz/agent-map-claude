@@ -124,6 +124,13 @@ const enlace = (x1: number, y1: number, x2: number, y2: number, c: string, activ
   `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="1.4" stroke-dasharray="2 4"${flecha ? ' marker-end="url(#flecha)"' : ''} opacity="${activo ? 1 : 0.55}">${activo ? `<animate attributeName="stroke-dashoffset" from="12" to="0" dur="0.8s"${fase(ahora, 0.8)} repeatCount="indefinite"/>` : ''}</line>`
 
 /** 42000 → "42s"; 75000 → "1m 15s" */
+/** "22% de 1M": solo con el porcentaje no se sabe si habla de 200k, de 400k o de 1M */
+export const contexto = (pct: number | null, ventana: number | null) => {
+  if (pct === null) return '—'
+  if (ventana === null || ventana <= 0) return `${pct}%`
+  return `${pct}% de ${ventana >= 1_000_000 ? `${Number((ventana / 1_000_000).toFixed(1))}M` : `${Math.round(ventana / 1000)}k`}`
+}
+
 export const transcurrido = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000))
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
@@ -254,7 +261,7 @@ export const construirMapa = (d: DatosMapa) => {
   P(txt(tx, OY + 86, `--model ${alias}`, { c: COLOR.dim, fs: 10 }))
   if (o.contextoPct !== null) {
     const cc = o.contextoPct > 80 ? COLOR.err : o.contextoPct > 60 ? COLOR.amarillo : COLOR.herr
-    P(txt(OX + OW - 12, OY + 86, `contexto ${o.contextoPct}%`, { c: cc, fs: 10, a: 'end' }))
+    P(txt(OX + OW - 12, OY + 86, `contexto ${contexto(o.contextoPct, o.ventana)}`, { c: cc, fs: 10, a: 'end' }))
   }
 
   // ---- advisor (izquierda)
@@ -506,7 +513,7 @@ export const construirMapa = (d: DatosMapa) => {
     est(subFam, corriendo.length > 0 ? 'trabajando' : 'quietos', corriendo.length > 0 ? COLOR.amarillo : COLOR.dim)
   }${est('subagentes', `${corriendo.length}/${totalInv}`, COLOR.haiku)}${
     est('advisor', advEsteTurno ? 'consultado' : adv.consultas > 0 ? 'esperando' : 'sin uso', COLOR.adv)
-  }${est('contexto', o.contextoPct !== null ? `${o.contextoPct}%` : '—', COLOR.herr)}</text>`)
+  }${est('contexto', contexto(o.contextoPct, o.ventana), COLOR.herr)}</text>`)
 
   const H = SY + 28
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${FONT}">

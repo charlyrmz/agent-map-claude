@@ -32,6 +32,8 @@ export type Agente = {
   herramientas: number
   ultimaHerramienta: string
   segundoPlano: boolean
+  /** miembro de un equipo: sigue vivo entre turnos y entrega en cada uno */
+  teammate?: boolean
 }
 
 export type Advisor = {

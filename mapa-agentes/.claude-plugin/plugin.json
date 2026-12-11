@@ -1,6 +1,6 @@
 {
   "name": "mapa-agentes",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Panel lateral que dibuja en vivo cómo trabaja Claude Code: orquestador, herramientas, advisor y subagentes",
   "author": {
     "name": "charlyrmz"

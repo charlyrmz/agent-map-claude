@@ -28,7 +28,7 @@ import {
   proyectoDeGit,
   sobrantes,
 } from './historial'
-import { COLOR, colorFamilia, construirMapa, estadoGuardado, favoritos, transcurrido } from './mapa-svg'
+import { COLOR, colorFamilia, construirMapa, contexto, estadoGuardado, favoritos, transcurrido } from './mapa-svg'
 import { avisoAjustes, familiaDeModelo, familiaNoRespetada, familiaPrevista, leerConfig, modeloCorto } from './reglas'
 
 const PANE = 'mapa-agentes'
@@ -246,6 +246,32 @@ const guardarHistorial = ($: EngineInterface) =>
 const estadoDeTarea = (s: string): Agente['estado'] =>
   s === 'running' || s === 'pending' ? 'en ejecución' : s === 'completed' ? 'completed' : s === 'failed' ? 'failed' : 'stopped'
 
+/** Un agente terminó: cierra su tarjeta, llena "de vuelta al orquestador" y lo anota. */
+const entregar = async ($: EngineInterface, id: string, tipoAvisado: string, status: string, via: string) => {
+  const ahora = await $.clock.now()
+  const previo = (await read($, agentes)).find(a => a.id === id)
+  const tipo = previo?.tipo ?? tipoAvisado
+  const duracion = previo ? Math.max(1, Math.round((ahora - previo.inicio) / 1000)) : 0
+  await update($, agentes, l =>
+    l.map(a => (a.id === id ? { ...a, estado: estadoDeTarea(status), fin: ahora } : a)),
+  )
+  await update($, entrega, (): Entrega => ({ tipo, descripcion: previo?.descripcion ?? '', estado: status, t: ahora, duracion, atendida: false }))
+  await anotar(
+    $,
+    tipo,
+    status === 'completed' ? via : status === 'failed' ? 'falló' : 'detenido',
+    `entrega · ${duracion}s`,
+    status === 'completed' ? 'ok' : 'error',
+  )
+}
+
+/**
+ * Para un teammate el motor no lanza `agent.report`: sigue vivo entre turnos, esperando
+ * mensajes. Lo que entrega es cada turno, así que su tarjeta sigue a los turnos.
+ */
+const esTeammate = async ($: EngineInterface, id: string) =>
+  (await read($, agentes)).some(a => a.id === id && a.teammate === true)
+
 export const register: Register = (on, options) => {
   // opciones de /config; un cambio recarga el mod y vuelve a pasar por aquí
   const reglas = leerConfig(options)
@@ -277,12 +303,14 @@ export const register: Register = (on, options) => {
                 descripcion: a.description,
                 model: a.model ?? '',
                 origen: 'heredado' as const,
-                estado: estadoDeTarea(a.taskStatus),
+                // un teammate entre turnos sigue `running` como tarea: lo que cuenta es si espera
+                estado: a.status === 'idle' ? 'completed' : estadoDeTarea(a.taskStatus),
                 inicio: a.startTime,
                 fin: null,
                 herramientas: 0,
                 ultimaHerramienta: '',
                 segundoPlano: false,
+                teammate: a.kind === 'in_process_teammate',
               })),
         )
       }
@@ -339,6 +367,15 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       await seguro($, 'inicio de turno', () => update($, orq, (o): Orquestador => ({ ...o, estado: 'pensando', turnos: o.turnos + 1 })))
+    } else {
+      const id = e.agentId
+      await seguro($, 'turno de teammate', async () => {
+        if (!(await esTeammate($, id))) return
+        const inicio = await $.clock.now()
+        await update($, agentes, l =>
+          l.map(a => (a.id === id ? { ...a, estado: 'en ejecución' as const, inicio, fin: null } : a)),
+        )
+      })
     }
     return next(e)
   })
@@ -350,6 +387,14 @@ export const register: Register = (on, options) => {
       await seguro($, 'fin de turno', () => atender($))
       await seguro($, 'medir contexto', () => medirContexto($))
       await seguro($, 'guardar historial', () => guardarHistorial($))
+    } else {
+      const id = e.agentId
+      await seguro($, 'turno de teammate', async () => {
+        if (!(await esTeammate($, id))) return
+        const estado = e.reason === 'answer' ? 'completed' : e.reason === 'aborted' ? 'killed' : 'failed'
+        await entregar($, id, 'teammate', estado, 'turno terminado')
+        if (estado === 'failed') await update($, fallidos, n => n + 1)
+      })
     }
     return r
   })
@@ -483,6 +528,7 @@ export const register: Register = (on, options) => {
               herramientas: 0,
               ultimaHerramienta: '',
               segundoPlano: e.background,
+              teammate: e.isTeammate === true,
             },
           ].slice(-40),
         )
@@ -502,24 +548,7 @@ export const register: Register = (on, options) => {
 
   on('agent.report', async ($, e, next) => {
     const r = await next(e)
-    await seguro($, 'anotar entrega', async () => {
-      const ahora = await $.clock.now()
-      const list = await read($, agentes)
-      const previo = list.find(a => a.id === e.agentId)
-      const tipo = previo?.tipo ?? e.subagentType
-      const duracion = previo ? Math.max(1, Math.round((ahora - previo.inicio) / 1000)) : 0
-      await update($, agentes, l =>
-        l.map(a => (a.id === e.agentId ? { ...a, estado: estadoDeTarea(e.status), fin: ahora } : a)),
-      )
-      await update($, entrega, (): Entrega => ({ tipo, descripcion: previo?.descripcion ?? '', estado: e.status, t: ahora, duracion, atendida: false }))
-      await anotar(
-        $,
-        tipo,
-        e.status === 'completed' ? 'SubagentHandback' : e.status === 'failed' ? 'falló' : 'detenido',
-        `entrega · ${duracion}s`,
-        e.status === 'completed' ? 'ok' : 'error',
-      )
-    })
+    await seguro($, 'anotar entrega', () => entregar($, e.agentId, e.subagentType, e.status, 'SubagentHandback'))
     if (e.status === 'failed') await seguro($, 'contar fallo', () => update($, fallidos, n => n + 1))
     await seguro($, 'guardar historial', () => guardarHistorial($))
     return r
@@ -671,7 +700,7 @@ export const register: Register = (on, options) => {
           </Text>,
           <Text key="g" color={estadoGuardado(guar, o.turnos).color}>{estadoGuardado(guar, o.turnos).texto}</Text>,
         ])}
-        <Text dimColor>{`subagentes [${corriendo.length}/${totalInv}] · advisor [${adv.consultas > 0 ? 'esperando' : 'sin uso'}] · contexto [${o.contextoPct ?? '—'}%]`}</Text>
+        <Text dimColor>{`subagentes [${corriendo.length}/${totalInv}] · advisor [${adv.consultas > 0 ? 'esperando' : 'sin uso'}] · contexto [${contexto(o.contextoPct, o.ventana)}]`}</Text>
       </Box>
     )
   })

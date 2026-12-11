@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Agente, Orquestador, ResumenEjecucion } from '../types'
 import { agregar, claveEjecucion, clavesDe, empaquetar, leerEjecucion, leerV1, normalizarRuta, partesDeClave, proyectoDeGit, sobrantes } from './historial'
-import { COLOR, construirMapa, renglones, transcurrido } from './mapa-svg'
+import { COLOR, construirMapa, contexto, renglones, transcurrido } from './mapa-svg'
 import { familiaDeModelo, familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
 
 const PANE = {
@@ -97,7 +97,7 @@ test('el mapa refleja reglas, herramientas, subagentes y entregas', async ($, on
   expect(fuente).toContain('llamadas 4')
   expect(fuente).toContain('>browser_batch<')
   expect(fuente).not.toContain('mcp__Claude')
-  expect(fuente).toContain('contexto 42%')
+  expect(fuente).toContain('contexto 42% de 200k')
   expect(fuente).toContain('✓ regla')
   expect(fuente).toContain('✎ pedido')
   expect(fuente).toContain('id="ct"')
@@ -633,6 +633,59 @@ test('si la migración falla, la sesión se guarda igual', async ($, on) => {
   on('turn.complete', () => ({ text: '' }))
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
   expect(leerEjecucion(store[claveEjecucion('d:/workspace/proyecto', 's1:7')])?.sesion).toBe('s1')
+})
+
+test('el contexto dice de cuánto es el porcentaje', () => {
+  expect(contexto(22, 1_000_000)).toBe('22% de 1M')
+  expect(contexto(50, 400_000)).toBe('50% de 400k')
+  expect(contexto(50, 1_048_576)).toBe('50% de 1M')
+  // sin la ventana, solo el porcentaje; sin medición, nada
+  expect(contexto(22, null)).toBe('22%')
+  expect(contexto(null, 1_000_000)).toBe('—')
+})
+
+// El motor no lanza `agent.report` para un teammate: sus entregas son el fin de cada turno.
+test('la tarjeta de un teammate se cierra en cada turno y se reabre con el siguiente', async ($, on) => {
+  conStore(on, {})
+  const reloj = mock.clock(on, { now: 1_000_000 })
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: 'D:/workspace/proyecto' }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: 'hola' }))
+  on('agent.spawn', (_, e) => ({ model: 'claude-sonnet-5-5', agentId: e.description }))
+  const fuente = async () => {
+    const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const svg = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+    await panel.unmount()
+    return svg
+  }
+  const lanzar = (description: string, extra: object) =>
+    $.agent.spawn({ subagentType: 'general-purpose', description, prompt: 'x', tools: [], background: true, ...extra } as never)
+  const termina = (agentId: string, reason: string) =>
+    $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: `t-${agentId}`, agentId, reason } as never)
+
+  await lanzar('equipo', { isTeammate: true })
+  await lanzar('suelto', {})
+  expect(await fuente()).toContain('AGENTES EN EJECUCIÓN · 2')
+
+  await reloj.advance(5000)
+  await termina('equipo', 'answer')
+  // un subagente también termina turnos, pero su entrega la anuncia `agent.report`
+  await termina('suelto', 'answer')
+  const entregado = await fuente()
+  expect(entregado).toContain('AGENTES EN EJECUCIÓN · 1')
+  expect(entregado).toContain('✓ entregó 5s')
+  expect(entregado).toContain('general-purpose entregó · 5s')
+
+  // espera 60 s y recibe otro mensaje: el tiempo es el de este turno, no desde que nació
+  await reloj.advance(60_000)
+  await $.turn.start({ turnId: 't2', text: 'otra cosa', agentId: 'equipo' } as never)
+  expect(await fuente()).toContain('AGENTES EN EJECUCIÓN · 2')
+  await reloj.advance(3000)
+  await termina('equipo', 'error')
+  const fallido = await fuente()
+  expect(fallido).toContain('AGENTES EN EJECUCIÓN · 1')
+  expect(fallido).toContain('✗ falló 3s')
 })
 
 // ---------------------------------------------------------------- reglas desde /config

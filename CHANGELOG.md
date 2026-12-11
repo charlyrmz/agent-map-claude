@@ -4,6 +4,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); l
 siguen [SemVer](https://semver.org/lang/es/). Mientras el mod esté en 0.x, una versión menor
 puede cambiar su comportamiento.
 
+## [0.2.4] - 2026-12-10
+
+### Cambiado
+
+- El contexto dice de cuánto es el porcentaje: "contexto 22% de 1M".
+
+### Corregido
+
+- La tarjeta de un teammate ya no se queda "en ejecución": marca la entrega al terminar cada
+  turno y se reabre cuando recibe otro mensaje.
+
 ## [0.2.3] - 2026-12-10
 
 ### Agregado
@@ -79,6 +90,7 @@ puede cambiar su comportamiento.
   entregas y el registro de la sesión; reglas de modelo por tipo de agente (Opus planifica,
   Sonnet programa, Haiku explora).
 
+[0.2.4]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.4
 [0.2.3]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.3
 [0.2.2]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.2
 [0.2.1]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.1
