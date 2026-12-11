@@ -13,6 +13,9 @@ Sonnet programa y Haiku explora.
 **Stack:** TypeScript · API de mods (function hooks) de Claude Code 2.1.330 · SVG con
 animación SMIL · `claude plugin test` · GitHub Actions
 
+> Proyecto personal, no oficial: no está afiliado a Anthropic ni respaldado por ella. Claude y
+> Claude Code son marcas de Anthropic.
+
 ## Resultado visual
 
 ![Mapa de agentes durante una prueba con cuatro subagentes](docs/mapa_agentes.gif)
