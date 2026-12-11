@@ -4,6 +4,18 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); l
 siguen [SemVer](https://semver.org/lang/es/). Mientras el mod esté en 0.x, una versión menor
 puede cambiar su comportamiento.
 
+## [0.2.3] - 2026-12-10
+
+### Agregado
+
+- Los errores internos del mod aparecen en rojo en el registro de la sesión.
+- El historial indica cuándo se guardó la sesión por última vez, o si no se pudo guardar.
+- README del plugin, en inglés: qué ejecuta, qué guarda y qué cambia.
+
+### Corregido
+
+- Si falla la migración de un historial antiguo, la sesión actual se guarda igual.
+
 ## [0.2.2] - 2026-12-10
 
 ### Agregado
@@ -67,6 +79,7 @@ puede cambiar su comportamiento.
   entregas y el registro de la sesión; reglas de modelo por tipo de agente (Opus planifica,
   Sonnet programa, Haiku explora).
 
+[0.2.3]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.3
 [0.2.2]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.2
 [0.2.1]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.1
 [0.2.0]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.0

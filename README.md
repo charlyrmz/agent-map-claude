@@ -32,7 +32,7 @@ flowchart LR
     M[Motor de Claude Code] -- eventos --> H[hooks<br/>register.tsx]
     H -- agent.spawn --> R[reglas.ts<br/>elige el modelo]
     R -- modelo --> M
-    H -- update --> S[(estado de la sesión<br/>13 átomos)]
+    H -- update --> S[(estado de la sesión<br/>14 átomos)]
     H -- guarda por turno --> D[($.store<br/>historial por proyecto)]
     D -- totales --> S
     S -- read --> U[ui.render del panel]
@@ -51,6 +51,7 @@ panel se vuelve a dibujar cada vez que cambia un valor que leyó.
 ├── CHANGELOG.md                     # cambios de cada versión
 ├── docs/                            # GIF del panel en una sesión real, ícono y portada
 └── mapa-agentes/                    # el mod
+    ├── README.md                    # descripción en inglés para el directorio de plugins
     ├── .claude-plugin/              # manifiesto (nombre, versión, opciones) e ícono
     ├── hooks/
     │   ├── hooks.json               # declara el módulo de hooks
@@ -305,9 +306,17 @@ mods sin identificar, así que el panel solo afirma lo que ya ocurrió.
 
 Los hooks de `tool.call`, `agent.spawn` y `agent.report` pueden bloquear lo que observan
 si fallan. Toda la contabilidad pasa por `seguro()`, que atrapa cualquier error (y la
-apertura del panel lleva su propio `.catch`): en el
-peor caso el panel queda desactualizado, pero la herramienta o el subagente siguen su
-curso. El único cambio que hace el mod es el modelo en `agent.spawn`.
+apertura del panel lleva su propio `.catch`): en el peor caso el panel queda
+desactualizado, pero la herramienta o el subagente siguen su curso. El único cambio que
+hace el mod es el modelo en `agent.spawn`.
+
+Atrapar no es callar. Al principio `seguro()` descartaba el error, y el historial pasó dos
+versiones sin guardar las sesiones de escritorio sin dar ninguna señal. Ahora hay dos:
+
+| Señal | Qué detecta |
+|---|---|
+| El registro muestra en rojo `error · <qué> · <motivo>`, una vez por fallo | una excepción en cualquier hook |
+| El historial dice `guardado 20:29:43`, `✗ no se guardó` o `sesión sin guardar aún` | también lo que **no** da error, como un filtro que descarta la sesión: pasa a ámbar si ya terminó un turno sin guardar |
 
 ### El estado se versiona con `shape`
 

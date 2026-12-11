@@ -65,6 +65,9 @@ export type ResumenEjecucion = {
   advisor: number
 }
 
+/** Cuándo se guardó esta sesión por última vez y, si el último intento falló, por qué. */
+export type Guardado = { t: number | null; error: string }
+
 /** Totales del proyecto, calculados al leer. */
 export type Agregado = {
   sesiones: number
@@ -99,6 +102,7 @@ declare module 'claude-code' {
       proyecto: Shaped<string>
       fallidos: Shaped<number>
       historial: Shaped<Agregado | null>
+      guardado: Shaped<Guardado>
     }
   }
 }

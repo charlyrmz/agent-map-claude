@@ -277,10 +277,10 @@ const resumen = (sesion: string, fin: number, extra: Partial<ResumenEjecucion> =
 })
 
 /** El store como el JSON del plugin, a la vista de la prueba, y el git de cada carpeta. */
-const conStore = (on: On, store: Record<string, unknown>, git: Record<string, string> = {}) => {
+const conStore = (on: On, store: Record<string, unknown>, git: Record<string, string> = {}, borra = true) => {
   on('store.get', (_, e) => ({ value: store[e.key] }))
   on('store.set', (_, e) => ((store[e.key] = JSON.parse(JSON.stringify(e.value))), { value: undefined }))
-  on('store.delete', (_, e) => (delete store[e.key], { value: undefined }))
+  on('store.delete', (_, e) => (borra ? (delete store[e.key], { value: undefined }) : { deny: 'sin permiso' }))
   on('store.keys', () => ({ value: Object.keys(store) }))
   on('process.run', (_, e) => {
     const comun = git[normalizarRuta(e.init?.cwd ?? '')]
@@ -454,7 +454,7 @@ test('un segundo session.start no reinicia ni duplica nada', async ($, on) => {
   })
   await reloj.advance(5000)
   await $.session.start(inicio)
-  expect(registros).toBe(2)
+  expect(registros).toBe(1)
   await $.tool.call({ tool: 'Bash', command: 'pwd' })
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
 
@@ -563,6 +563,76 @@ test('-p no se guarda en el historial; la app de escritorio sí', async ($, on) 
   await $.tool.call({ tool: 'Bash', command: 'pwd' })
   await $.session.end({ reason: 'other', sessionId: 'p1', resume: { id: 'p1' } })
   expect(leerEjecucion(store[clave])?.herramientas).toEqual({ Bash: 2 })
+})
+
+// Un fallo interno no debe romper la sesión, pero tampoco quedarse callado: así pasaron dos
+// versiones sin guardar el historial en la app de escritorio.
+test('un fallo al guardar se ve en el panel y no rompe el turno', async ($, on) => {
+  const store: Record<string, unknown> = {}
+  let lleno = true
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', (_, e) => {
+    if (lleno) return { deny: 'store over 4 MiB' }
+    store[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: Object.keys(store) }))
+  on('process.run', () => ({ value: { exitCode: 128, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  const reloj = mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: 'fin' }))
+  const fuente = async () => {
+    const panel = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const svg = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+    await panel.unmount()
+    return svg
+  }
+  const turno = async (turnId: string) => {
+    await $.turn.start({ turnId, text: 'hola' } as never)
+    return $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+  }
+
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  // abrir la sesión no deja errores en el registro
+  expect(await fuente()).not.toContain('error ·')
+  expect(await fuente()).toContain('sesión sin guardar aún')
+
+  await turno('t1')
+  await turno('t2')
+  const mal = await fuente()
+  expect(mal).toContain('✗ no se guardó')
+  expect(mal).toContain('store over 4 MiB')
+  // el mismo fallo en cada turno se anota una sola vez, para no llenar el registro
+  expect(mal.split('error · guardar historial').length - 1).toBe(1)
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await term.find({ type: 'Text', text: /no se guardó/ }))?.text).toBeTruthy()
+  await term.unmount()
+
+  // cuando el almacén vuelve a aceptar, el panel lo dice
+  lleno = false
+  await reloj.advance(5000)
+  await turno('t3')
+  const bien = await fuente()
+  expect(bien).not.toContain('✗ no se guardó')
+  expect(bien).toMatch(/>guardado \d\d:\d\d:\d\d</)
+})
+
+test('si la migración falla, la sesión se guarda igual', async ($, on) => {
+  const store: Record<string, unknown> = { 'historial:d:/x': { v: 1, ejecuciones: {} } }
+  conStore(on, store, {}, false)
+  mock.clock(on, { now: 7 })
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: 'D:/workspace/proyecto' }))
+  on('turn.complete', () => ({ text: '' }))
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  expect(leerEjecucion(store[claveEjecucion('d:/workspace/proyecto', 's1:7')])?.sesion).toBe('s1')
 })
 
 // ---------------------------------------------------------------- reglas desde /config

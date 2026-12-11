@@ -1,4 +1,4 @@
-import type { Advisor, Agente, Agregado, Entrada, Entrega, Familia, Orquestador, TipoAgente } from '../types'
+import type { Advisor, Agente, Agregado, Entrada, Entrega, Familia, Guardado, Orquestador, TipoAgente } from '../types'
 import { type ConfigReglas, REGLAS_POR_DEFECTO, avisoAjustes, familiaDeModelo, familiaPrevista, modeloCorto } from './reglas'
 
 export type DatosMapa = {
@@ -14,6 +14,7 @@ export type DatosMapa = {
   ahora: number
   /** totales del proyecto guardados en `$.store`; null sin historial */
   hist: Agregado | null
+  guardado?: Guardado
   /** opciones de /config; sin ellas, las reglas de fábrica */
   reglas?: ConfigReglas
 }
@@ -86,6 +87,15 @@ const grupoDe = (nombre: string, source: string) => {
   if (esPropio(source)) return 'tus agentes'
   return source && source !== 'built-in' ? source : 'genéricos'
 }
+
+/**
+ * Si el historial de esta sesión se está guardando. En ámbar cuando ya terminó un turno y
+ * no se guardó nada: no hubo error, pero algo lo está impidiendo.
+ */
+export const estadoGuardado = (g: Guardado, turnos: number) =>
+  g.error !== '' ? { texto: '✗ no se guardó', color: COLOR.err } :
+  g.t !== null ? { texto: `guardado ${hora(g.t)}`, color: COLOR.dim } :
+  { texto: 'sesión sin guardar aún', color: turnos > 1 ? COLOR.amarillo : COLOR.dim }
 
 /** agentes definidos por la persona (~/.claude/agents o .claude/agents del proyecto) */
 export const esPropio = (source: string) => /user|project|local/i.test(source)
@@ -192,7 +202,7 @@ const PASO_DISP = 4
 const escalon = (n: number, paso: number) => Math.ceil(n / paso) * paso
 
 export const construirMapa = (d: DatosMapa) => {
-  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist, reglas = REGLAS_POR_DEFECTO } = d
+  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist, guardado = { t: null, error: '' }, reglas = REGLAS_POR_DEFECTO } = d
   const familiaDe = (tipo: string) => familiaPrevista(tipo, reglas).familia
   const partes: string[] = []
   const P = (s: string) => partes.push(s)
@@ -428,7 +438,7 @@ export const construirMapa = (d: DatosMapa) => {
     VW - 60, 10), { c: COLOR.texto, fs: 10 }))
 
   // ---- historial del proyecto (izquierda, bajo el advisor; alto fijo)
-  const IX = AX, IW = AW, IY = AY + AH + 24, IH = 172
+  const IX = AX, IW = AW, IY = AY + AH + 24, IH = 187
   P(caja(IX, IY, IW, IH, COLOR.dim))
   P(franja(IX, IY, IW, COLOR.dim))
   P(txt(IX + 10, IY + 15, 'HISTORIAL · proyecto', { b: true, fs: 12 }))
@@ -449,8 +459,10 @@ export const construirMapa = (d: DatosMapa) => {
       P(txt(IX + 26, y, cabe(n, IW - 70, 10), { fs: 10 }))
       P(txt(IX + IW - 10, y, `×${k}`, { fs: 10, a: 'end', c: COLOR.haiku }))
     })
-    if (hist.desde !== null) fi(IH - 10, `desde ${fecha(hist.desde)}`, { c: COLOR.dim })
+    if (hist.desde !== null) fi(IH - 25, `desde ${fecha(hist.desde)}`, { c: COLOR.dim })
   }
+  const eg = estadoGuardado(guardado, o.turnos)
+  P(txt(IX + 10, IY + IH - 10, eg.texto, { c: eg.color, fs: 10 }))
 
   // ---- línea lateral del advisor: "antes de terminar" (pasa bajo el historial)
   const ladoX = AX + 24
@@ -474,6 +486,11 @@ export const construirMapa = (d: DatosMapa) => {
     const y = RY + 38 + i * 15
     P(txt(RX + 10, y, hora(r.t), { c: COLOR.dim, fs: 10 }))
     P(txt(RX + 80, y, cabe(r.quien, 170, 10), { c: tono(r.tono), fs: 10, b: true }))
+    // el motivo de un error no cabe en la última columna: usa también la de en medio
+    if (r.tono === 'error' && r.que.startsWith('error')) {
+      P(txt(RX + 260, y, cabe(`${r.que} · ${r.detalle}`, RW - 270, 10), { c: COLOR.err, fs: 10 }))
+      return
+    }
     P(txt(RX + 260, y, cabe(r.que, 180, 10), { fs: 10 }))
     P(txt(RX + 450, y, cabe(r.detalle, RW - 460, 10), { c: COLOR.dim, fs: 10 }))
   })
