@@ -13,6 +13,17 @@
   },
   "types": "./types/index.d.ts",
   "userConfig": {
+    "idioma": {
+      "type": "string",
+      "title": "Idioma",
+      "description": "Idioma del panel: auto (según el ajuste language de Claude Code o el del sistema), es o en.",
+      "options": [
+        "auto",
+        "es",
+        "en"
+      ],
+      "default": "auto"
+    },
     "reglas_activas": {
       "type": "boolean",
       "title": "Reglas de modelo activas",

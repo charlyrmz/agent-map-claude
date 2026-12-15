@@ -31,11 +31,29 @@ import {
 } from './historial'
 import { COLOR, colorFamilia, construirMapa, contexto, corto, estadoGuardado, favoritos, hora, lineaRegistro, transcurrido } from './mapa-svg'
 import { avisoAjustes, familiaDeModelo, familiaNoRespetada, familiaPrevista, leerConfig, modeloCorto } from './reglas'
-import { es } from './textos'
+import { type Idioma, type Textos, TEXTOS, localeSistema, resolverIdioma } from './textos'
 
 const PANE = 'mapa-agentes'
-// idioma de la interfaz; en la etapa 2 se elegirá desde /config
-const T = es
+const FILA_IDIOMA = 'mapa-agentes.idioma'
+
+// Los textos del idioma activo. Se fijan en `register` con la opción de /config (con
+// `auto`, el locale del sistema) y en `session.start` se afinan con el ajuste `language`
+// de Claude Code, que solo se lee de forma asíncrona. Un cambio en /config recarga el mod.
+let T: Textos = TEXTOS.es
+
+/**
+ * Los textos que tocan con `auto`: el ajuste `language` de Claude Code y luego el locale.
+ * No lanza: si el ajuste no se puede leer, decide el locale.
+ */
+const idiomaAuto = async ($: EngineInterface): Promise<Textos> => {
+  let ajuste: unknown
+  try {
+    ajuste = await $.settings.read({ key: 'language' })
+  } catch {
+    ajuste = undefined
+  }
+  return TEXTOS[resolverIdioma('auto', ajuste, localeSistema())]
+}
 
 // Cambia la etiqueta `shape` cuando cambie la forma de un valor: descarta lo
 // que guardó una versión anterior (sobrevive a la recarga).
@@ -266,16 +284,28 @@ const esTeammate = async ($: EngineInterface, id: string) =>
 export const register: Register = (on, options) => {
   // opciones de /config; un cambio recarga el mod y vuelve a pasar por aquí
   const reglas = leerConfig(options)
+  const opcionIdioma = options.idioma
+  T = TEXTOS[resolverIdioma(opcionIdioma, undefined, localeSistema())]
   // `session.start` puede llegar dos veces y el motor rechaza un comando repetido
   let registrado = false
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
+    // aparte y antes del resto: elegir el idioma no debe poder impedir que se abra la sesión
+    if (opcionIdioma !== 'es' && opcionIdioma !== 'en') {
+      const elegido = await idiomaAuto($)
+      if (elegido !== T) {
+        T = elegido
+        $.ui.invalidate('ui.render')
+        $.ui.invalidate('config.describe')
+      }
+    }
     await seguro($, 'abrirSesion', async () => {
       if (!registrado) {
         await $.command.register({
           name: 'mapa-agentes',
           description: T.comando.descripcion,
+          argumentHint: T.comando.argumento,
         })
         registrado = true
       }
@@ -320,9 +350,40 @@ export const register: Register = (on, options) => {
     return r
   })
 
-  on('command.run', { command: 'mapa-agentes' }, async $ => {
-    await $.ui.open({ id: PANE, title: T.titulo })
-    return { text: T.comando.abierto }
+  // `/mapa-agentes` abre el panel; `/mapa-agentes es|en|auto` cambia el idioma y lo guarda
+  // en /config, como si se eligiera allí (el motor recarga el mod con la opción nueva).
+  on('command.run', { command: 'mapa-agentes' }, async ($, e) => {
+    const arg = e.args.trim().toLowerCase()
+    if (arg === '') {
+      await $.ui.open({ id: PANE, title: T.titulo })
+      return { text: T.comando.abierto }
+    }
+    if (arg !== 'es' && arg !== 'en' && arg !== 'auto') return { text: T.comando.uso }
+    // la respuesta va en el idioma que queda, también con `auto`
+    const destino = arg === 'auto' ? await idiomaAuto($) : TEXTOS[arg satisfies Idioma]
+    let motivo: string
+    try {
+      const r = await $.config.set({ key: FILA_IDIOMA, value: arg })
+      if (r.deny === undefined) return { text: destino.comando.cambiado(destino.nombreIdioma[arg]) }
+      motivo = r.deny
+    } catch (err) {
+      // p. ej. con `claude -p`, donde /config no tiene filas de plugins
+      motivo = mensaje(err)
+    }
+    // no se pudo guardar: cambia mientras dure esta carga del mod
+    T = destino
+    $.ui.invalidate('ui.render')
+    $.ui.invalidate('config.describe')
+    return { text: T.comando.sinGuardar(T.nombreIdioma[arg], motivo) }
+  })
+
+  // Las etiquetas de las filas del mod en /config, en el idioma activo.
+  on('config.describe', async ($, e, next) => {
+    const r = await next(e)
+    const campo = e.key.startsWith('mapa-agentes.') ? e.key.slice('mapa-agentes.'.length) : ''
+    if (!Object.hasOwn(T.config, campo)) return r
+    const fila = T.config[campo as keyof Textos['config']]
+    return { ...r, label: fila.label, description: fila.description }
   })
 
   // Tipos de agente que el motor ofrece al modelo.

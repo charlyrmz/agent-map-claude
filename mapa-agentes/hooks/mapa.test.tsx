@@ -1,10 +1,12 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 import type { On } from 'claude-code'
 import type { Agente, Orquestador, ResumenEjecucion } from '../types'
 import { agregar, claveEjecucion, clavesDe, empaquetar, leerEjecucion, leerV1, normalizarRuta, partesDeClave, proyectoDeGit, sobrantes } from './historial'
-import { COLOR, construirMapa, contexto, renglones, transcurrido } from './mapa-svg'
+import { COLOR, construirMapa, contexto, lineaRegistro, renglones, transcurrido } from './mapa-svg'
 import { familiaDeModelo, familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
+import { TEXTOS, idiomaDeTexto, resolverIdioma } from './textos'
 
 const PANE = {
   plugin: 'mapa-agentes',
@@ -22,7 +24,16 @@ const PANE = {
 
 const ENGINE = { plugin: 'engine', tier: 'builtin' } as const
 
-test('las reglas asignan la familia por tipo', () => {
+// Con `auto`, el idioma depende del locale de la máquina (en el CI, Linux en inglés): estas
+// pruebas fijan el español. Las del inglés y las del modo auto están al final.
+const conIdioma = (idioma: 'es' | 'en') =>
+  ((nombre: string, a: unknown, b?: unknown) =>
+    b === undefined
+      ? test(nombre, { options: { idioma } }, a as never)
+      : test(nombre, { ...(a as object), options: { idioma, ...(a as { options?: object }).options } }, b as never)) as unknown as typeof test
+const prueba = conIdioma('es')
+
+prueba('las reglas asignan la familia por tipo', () => {
   expect(familiaDeRegla('Explore')).toBe('haiku')
   expect(familiaDeRegla('web-fetch')).toBe('haiku')
   expect(familiaDeRegla('ecc:code-explorer')).toBe('haiku')
@@ -43,7 +54,7 @@ test('las reglas asignan la familia por tipo', () => {
   expect(familiaDeRegla('web explorer')).toBe('haiku')
 })
 
-test('el mapa refleja reglas, herramientas, subagentes y entregas', async ($, on) => {
+prueba('el mapa refleja reglas, herramientas, subagentes y entregas', async ($, on) => {
   mock.clock(on, { now: 1_000_000 })
   const modelosPedidos: (string | undefined)[] = []
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
@@ -123,7 +134,7 @@ test('el mapa refleja reglas, herramientas, subagentes y entregas', async ($, on
 
 // La app vuelve a montar el SVG cuando cambia su tamaño y el panel parpadea:
 // las actualizaciones habituales no deben cambiar el alto del mapa.
-test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', () => {
+prueba('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', () => {
   const o: Orquestador = {
     model: 'claude-opus-5-5', effort: 'high', estado: 'espera', herramientaActual: '',
     contextoPct: 10, contextoTokens: 1000, ventana: 10000, turnos: 1, cwd: 'D:/proyecto',
@@ -152,7 +163,7 @@ test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', 
   expect(lleno).toBe(vacio)
 })
 
-test('renglones reparte en dos, sin partir palabras, y corta lo que sobra', () => {
+prueba('renglones reparte en dos, sin partir palabras, y corta lo que sobra', () => {
   // 100 px con letra de 10 → 16 caracteres por renglón
   expect(renglones('buscar atom', 100, 10)).toEqual(['buscar atom'])
   expect(renglones('buscar usos de atom en registro', 100, 10)).toEqual(['buscar usos de', 'atom en registro'])
@@ -161,7 +172,7 @@ test('renglones reparte en dos, sin partir palabras, y corta lo que sobra', () =
   expect(renglones('  ', 100, 10)).toEqual([])
 })
 
-test('las tarjetas quedan centradas dentro de su recuadro', () => {
+prueba('las tarjetas quedan centradas dentro de su recuadro', () => {
   const agente = (id: string): Agente => ({
     id, tipo: 'Explore', descripcion: 'Buscar usos de "atom" en register.tsx y en los tipos', model: 'claude-haiku-5-5', origen: 'regla',
     estado: 'ejecutando', inicio: 0, fin: null, herramientas: 12, ultimaHerramienta: 'browser_batch', segundoPlano: true,
@@ -189,7 +200,7 @@ test('las tarjetas quedan centradas dentro de su recuadro', () => {
   expect(svg).toContain('>12 herr.<')
 })
 
-test('"de vuelta al orquestador" titila solo mientras atiende una entrega', async ($, on) => {
+prueba('"de vuelta al orquestador" titila solo mientras atiende una entrega', async ($, on) => {
   mock.clock(on, { now: 1_000_000 })
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -233,7 +244,7 @@ test('"de vuelta al orquestador" titila solo mientras atiende una entrega', asyn
   expect(await titila()).toBe(false)
 })
 
-test('transcurrido muestra segundos y luego minutos', () => {
+prueba('transcurrido muestra segundos y luego minutos', () => {
   expect(transcurrido(0)).toBe('0s')
   expect(transcurrido(42_900)).toBe('42s')
   expect(transcurrido(75_000)).toBe('1m 15s')
@@ -242,7 +253,7 @@ test('transcurrido muestra segundos y luego minutos', () => {
 
 // El reloj del panel redibuja cada segundo mientras hay agentes en ejecución:
 // con el reloj simulado, el tiempo de la tarjeta avanza sin ningún otro evento.
-test('el tiempo de un agente en ejecución avanza solo', async ($, on) => {
+prueba('el tiempo de un agente en ejecución avanza solo', async ($, on) => {
   const reloj = mock.clock(on, { now: 1_000_000 })
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -288,7 +299,7 @@ const conStore = (on: On, store: Record<string, unknown>, git: Record<string, st
   })
 }
 
-test('historial: rutas, claves, validación, retención y agregados', () => {
+prueba('historial: rutas, claves, validación, retención y agregados', () => {
   expect(normalizarRuta('D:\\Workspace\\Proyecto\\')).toBe('d:/workspace/proyecto')
   expect(normalizarRuta('/home/Carlos/x/')).toBe('/home/Carlos/x')
 
@@ -335,7 +346,7 @@ test('historial: rutas, claves, validación, retención y agregados', () => {
 
 // De punta a punta: carga lo guardado en sesiones anteriores, guarda la ejecución al
 // terminar cada turno sin duplicarla y el panel muestra los totales del proyecto.
-test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => {
+prueba('el historial se carga, se guarda por turno y se dibuja', async ($, on) => {
   const P = 'd:/workspace/proyecto'
   // lo que dejó la v1: una clave por carpeta (la del proyecto y la de un worktree) y el índice
   const previo = resumen('s0', 50, { herramientas: { Read: 10 }, agentes: { explorer: 2 } })
@@ -425,7 +436,7 @@ test('el historial se carga, se guarda por turno y se dibuja', async ($, on) => 
 // Desde Claude Code 2.1.334 un mod puede recibir `session.start` dos veces en la misma
 // sesión: ni los contadores ni la ejecución deben empezar de nuevo, aunque el motor
 // rechace registrar otra vez el comando.
-test('un segundo session.start no reinicia ni duplica nada', async ($, on) => {
+prueba('un segundo session.start no reinicia ni duplica nada', async ($, on) => {
   const store: Record<string, unknown> = {}
   conStore(on, store)
   const reloj = mock.clock(on, { now: 1_000_000 })
@@ -473,7 +484,7 @@ test('un segundo session.start no reinicia ni duplica nada', async ($, on) => {
 // resultado (sin `endedAt`) y lo llamó de nuevo; hubo una consulta y el mapa contó dos.
 // Además el paso llega cuando la consulta ya terminó: el orquestador puede estar ya
 // ejecutando otra herramienta, y el mapa no debe decir que sigue consultando.
-test('el advisor cuenta solo consultas con respuesta y no tapa lo que hace el orquestador', async ($, on) => {
+prueba('el advisor cuenta solo consultas con respuesta y no tapa lo que hace el orquestador', async ($, on) => {
   mock.clock(on, { now: 1_000_000 })
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -531,7 +542,7 @@ test('el advisor cuenta solo consultas con respuesta y no tapa lo que hace el or
 // La app de escritorio usa el SDK: `session.start` llega igual que con `claude -p` (sin
 // superficie y con isInteractive false), y la app se conecta después. Filtrar por
 // isInteractive dejó sin guardar todas las sesiones de escritorio.
-test('-p no se guarda en el historial; la app de escritorio sí', async ($, on) => {
+prueba('-p no se guarda en el historial; la app de escritorio sí', async ($, on) => {
   const store: Record<string, unknown> = {}
   conStore(on, store)
   let superficies: 'desktop'[] = []
@@ -567,7 +578,7 @@ test('-p no se guarda en el historial; la app de escritorio sí', async ($, on) 
 
 // Un fallo interno no debe romper la sesión, pero tampoco quedarse callado: así pasaron dos
 // versiones sin guardar el historial en la app de escritorio.
-test('un fallo al guardar se ve en el panel y no rompe el turno', async ($, on) => {
+prueba('un fallo al guardar se ve en el panel y no rompe el turno', async ($, on) => {
   const store: Record<string, unknown> = {}
   let lleno = true
   on('store.get', (_, e) => ({ value: store[e.key] }))
@@ -624,7 +635,7 @@ test('un fallo al guardar se ve en el panel y no rompe el turno', async ($, on) 
   expect(bien).toMatch(/>guardado \d\d:\d\d:\d\d</)
 })
 
-test('si la migración falla, la sesión se guarda igual', async ($, on) => {
+prueba('si la migración falla, la sesión se guarda igual', async ($, on) => {
   const store: Record<string, unknown> = { 'historial:d:/x': { v: 1, ejecuciones: {} } }
   conStore(on, store, {}, false)
   mock.clock(on, { now: 7 })
@@ -635,7 +646,7 @@ test('si la migración falla, la sesión se guarda igual', async ($, on) => {
   expect(leerEjecucion(store[claveEjecucion('d:/workspace/proyecto', 's1:7')])?.sesion).toBe('s1')
 })
 
-test('el contexto dice de cuánto es el porcentaje', () => {
+prueba('el contexto dice de cuánto es el porcentaje', () => {
   expect(contexto(22, 1_000_000)).toBe('22% de 1M')
   expect(contexto(50, 400_000)).toBe('50% de 400k')
   expect(contexto(50, 1_048_576)).toBe('50% de 1M')
@@ -645,7 +656,7 @@ test('el contexto dice de cuánto es el porcentaje', () => {
 })
 
 // El motor no lanza `agent.report` para un teammate: sus entregas son el fin de cada turno.
-test('la tarjeta de un teammate se cierra en cada turno y se reabre con el siguiente', async ($, on) => {
+prueba('la tarjeta de un teammate se cierra en cada turno y se reabre con el siguiente', async ($, on) => {
   conStore(on, {})
   const reloj = mock.clock(on, { now: 1_000_000 })
   on('session.id', () => ({ value: 's1' }))
@@ -689,7 +700,7 @@ test('la tarjeta de un teammate se cierra en cada turno y se reabre con el sigui
 })
 
 // ---------------------------------------------------------------- reglas desde /config
-test('leerConfig valida las opciones y familiaPrevista respeta la prioridad', () => {
+prueba('leerConfig valida las opciones y familiaPrevista respeta la prioridad', () => {
   const cfg = leerConfig({
     asignaciones: ['Implementer=HAIKU', 'ecc:code-reviewer = sonnet, reviewer=haiku', 'explorer=gpt', 'sin-igual', ''],
     familia_por_defecto: 'opus',
@@ -711,7 +722,7 @@ test('leerConfig valida las opciones y familiaPrevista respeta la prioridad', ()
   expect(leerConfig({ familia_por_defecto: 'gpt', reglas_activas: false })).toMatchObject({ activas: false, porDefecto: 'sonnet' })
 })
 
-test(
+prueba(
   'las asignaciones de /config eligen el modelo, también para agentes de plugins',
   { options: { asignaciones: 'implementer=haiku, ecc:code-reviewer=sonnet, explorer=gpt', familia_por_defecto: 'opus' } },
   async ($, on) => {
@@ -757,7 +768,7 @@ test(
   },
 )
 
-test('con las reglas apagadas no se toca ningún modelo', { options: { reglas_activas: false, asignaciones: 'explorer=opus' } }, async ($, on) => {
+prueba('con las reglas apagadas no se toca ningún modelo', { options: { reglas_activas: false, asignaciones: 'explorer=opus' } }, async ($, on) => {
   const pedidos: (string | undefined)[] = []
   mock.clock(on, { now: 1 })
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
@@ -782,7 +793,7 @@ test('con las reglas apagadas no se toca ningún modelo', { options: { reglas_ac
   await panel.unmount()
 })
 
-test('familiaNoRespetada solo afirma cuando ambas familias son conocidas', () => {
+prueba('familiaNoRespetada solo afirma cuando ambas familias son conocidas', () => {
   expect(familiaNoRespetada('opus', 'claude-haiku-5-5')).toBe(true)
   expect(familiaNoRespetada('opus', 'claude-opus-5-5[1m]')).toBe(false)
   expect(familiaNoRespetada('claude-sonnet-5-5', 'claude-sonnet-4-6')).toBe(false)
@@ -795,7 +806,7 @@ test('familiaNoRespetada solo afirma cuando ambas familias son conocidas', () =>
 
 // Fable es una familia conocida, pero ningún patrón la elige: cuesta el doble que Opus y
 // solo se usa si se pide, se asigna o se elige como familia por defecto.
-test('fable se puede asignar y se dibuja, pero ninguna regla de fábrica lo elige', { options: { asignaciones: 'reviewer=fable' } }, async ($, on) => {
+prueba('fable se puede asignar y se dibuja, pero ninguna regla de fábrica lo elige', { options: { asignaciones: 'reviewer=fable' } }, async ($, on) => {
   expect(familiaDeModelo('claude-fable-5-2[1m]')).toBe('fable')
   expect(leerConfig({ familia_por_defecto: 'fable' }).porDefecto).toBe('fable')
   expect(leerConfig({ asignaciones: 'reviewer=Fable' }).invalidas).toEqual([])
@@ -834,7 +845,7 @@ test('fable se puede asignar y se dibuja, pero ninguna regla de fábrica lo elig
 
 // Con CLAUDE_CODE_SUBAGENT_MODEL_FORCE el motor descarta el modelo de la llamada (también
 // el que pone el mod) y usa el de la variable: aquí, un motor que siempre da Haiku.
-test('si sale otra familia que la pedida, la tarjeta dice forzado', { options: { asignaciones: 'implementer=opus' } }, async ($, on) => {
+prueba('si sale otra familia que la pedida, la tarjeta dice forzado', { options: { asignaciones: 'implementer=opus' } }, async ($, on) => {
   const pedidos: (string | undefined)[] = []
   mock.clock(on, { now: 1_000_000 })
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
@@ -880,7 +891,7 @@ test('si sale otra familia que la pedida, la tarjeta dice forzado', { options: {
 
 // Los tipos de la API: a un agente de workflow "a rewrite of its prompt and model applies";
 // un teammate resuelve su modelo como cualquier subagente; un fork ignora `model`.
-test('las reglas se aplican a workflows y teammates, no a forks', async ($, on) => {
+prueba('las reglas se aplican a workflows y teammates, no a forks', async ($, on) => {
   const pedidos: (string | undefined)[] = []
   mock.clock(on, { now: 1_000_000 })
   on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
@@ -910,7 +921,7 @@ test('las reglas se aplican a workflows y teammates, no a forks', async ($, on) 
 // La 0.3.0 guarda estados como códigos y el registro como eventos. Lo que dejó en el estado
 // una 0.2.x (otra etiqueta `shape`) se descarta al recargar, sin romper el dibujo; el
 // historial en `$.store` (solo conteos) se sigue leyendo igual.
-test('lo que guardó la 0.2 se descarta sin romper el panel y el historial sigue', async ($, on) => {
+prueba('lo que guardó la 0.2 se descarta sin romper el panel y el historial sigue', async ($, on) => {
   // tal como los guardó la 0.2.4, con su etiqueta; hasta que el mod escriba la clave
   const viejos: Record<string, unknown> = {
     orq: { shape: 'orq-2', value: { model: 'claude-opus-5-5', effort: 'high', estado: 'en espera', herramientaActual: '', contextoPct: 5, contextoTokens: 1, ventana: 10, turnos: 3, cwd: 'D:/p' } },
@@ -948,4 +959,177 @@ test('lo que guardó la 0.2 se descarta sin romper el panel y el historial sigue
     expect(texto).toContain('ahora: en espera')
     expect(texto).toContain(surface === 'desktop' ? 'llamadas (orq.) 7' : '7 llamadas del orquestador')
   }
+})
+
+// ---------------------------------------------------------------- idiomas
+const ingles = conIdioma('en')
+
+prueba('el idioma: la opción manda; con auto, el ajuste language y luego el sistema', () => {
+  expect(idiomaDeTexto('spanish')).toBe('es')
+  expect(idiomaDeTexto('Español')).toBe('es')
+  expect(idiomaDeTexto('es-MX')).toBe('es')
+  expect(idiomaDeTexto('es')).toBe('es')
+  // el ajuste es texto libre: el español puede venir en cualquier parte
+  expect(idiomaDeTexto('Mexican Spanish')).toBe('es')
+  expect(idiomaDeTexto('Latin American Spanish')).toBe('es')
+  expect(idiomaDeTexto('responde en español')).toBe('es')
+  expect(idiomaDeTexto('castellano')).toBe('es')
+  expect(idiomaDeTexto('english')).toBe('en')
+  expect(idiomaDeTexto('esperanto')).toBe('en')
+  expect(idiomaDeTexto('Spanglish')).toBe('en')
+  expect(idiomaDeTexto('en-US')).toBe('en')
+  // otro idioma (o "estonian", que empieza con "es"): el único otro que hay es el inglés
+  expect(idiomaDeTexto('japanese')).toBe('en')
+  expect(idiomaDeTexto('estonian')).toBe('en')
+  expect(idiomaDeTexto('')).toBe(null)
+  expect(idiomaDeTexto(undefined)).toBe(null)
+
+  expect(resolverIdioma('en', 'spanish', 'es-MX')).toBe('en')
+  expect(resolverIdioma('es', 'english', 'en-US')).toBe('es')
+  expect(resolverIdioma('auto', 'spanish', 'en-US')).toBe('es')
+  expect(resolverIdioma('auto', undefined, 'es-MX')).toBe('es')
+  expect(resolverIdioma('auto', undefined, 'fr-FR')).toBe('en')
+  expect(resolverIdioma('auto', undefined, undefined)).toBe('en')
+  // un valor guardado que ya no es opción se trata como auto
+  expect(resolverIdioma('pt', undefined, 'es-ES')).toBe('es')
+})
+
+prueba('el registro guarda qué pasó y se dice en cada idioma', () => {
+  const lanzado = { t: 1, evento: 'lanzado', agente: 'implementer', descripcion: 'Implementar la parte A', origen: 'forzado', origenPedido: 'ajuste', pedido: 'opus', modelo: 'claude-sonnet-5-5' } as const
+  expect(lineaRegistro(lanzado, TEXTOS.es)).toEqual({ quien: 'implementer', que: 'lanzado · Implementar la parte A', detalle: 'ajuste opus · salió Sonnet 5.5', tono: 'regla' })
+  expect(lineaRegistro(lanzado, TEXTOS.en)).toEqual({ quien: 'implementer', que: 'launched · Implementar la parte A', detalle: 'assigned opus · got Sonnet 5.5', tono: 'regla' })
+  const fallo = { t: 2, evento: 'error', donde: 'guardarHistorial', motivo: 'store over 4 MiB' } as const
+  expect(lineaRegistro(fallo, TEXTOS.es).que).toBe('error · guardar historial')
+  expect(lineaRegistro(fallo, TEXTOS.en).que).toBe('error · save history')
+  const entrega = { t: 3, evento: 'entrega', agente: 'teammate', status: 'killed', via: 'turno', duracion: 4 } as const
+  expect(lineaRegistro(entrega, TEXTOS.en)).toEqual({ quien: 'teammate', que: 'stopped', detalle: 'delivery · 4s', tono: 'error' })
+})
+
+/** Una sesión corta con lo que cambia de texto: reglas, entrega, fallo y error de guardado. */
+const sesionCorta = async ($: Parameters<TestBody>[0], on: On) => {
+  const store: Record<string, unknown> = {}
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', () => ({ deny: 'store over 4 MiB' }))
+  on('store.keys', () => ({ value: Object.keys(store) }))
+  on('process.run', () => ({ value: { exitCode: 128, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  const reloj = mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 84000, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('agent.spawn', (_, e) => ({ model: e.model === 'opus' ? 'claude-opus-5-5' : 'claude-haiku-5-5', agentId: e.description }))
+  on('agent.report', (_, e) => ({ text: e.text }))
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ turnId: 't1', text: 'hola' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  const lanzar = (subagentType: string, description: string) =>
+    $.agent.spawn({ tool_use_id: `t-${description}`, prompt: 'x', description, subagentType, provider: ENGINE, parentModel: 'claude-opus-5-5', background: false, fork: false })
+  await lanzar('Explore', 'buscar')
+  await lanzar('Plan', 'planear')
+  await reloj.advance(3000)
+  await $.agent.report({ agentId: 'planear', subagentType: 'Plan', provider: ENGINE, status: 'failed', text: '' })
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+}
+
+const textoDe = async ($: Parameters<TestBody>[0], surface: 'desktop' | 'terminal') => {
+  const panel = await $.ui.mount({ ...PANE, surface })
+  const texto =
+    surface === 'desktop'
+      ? String((await panel.find({ type: 'Svg' }))?.props.source ?? '') + String((await panel.find({ type: 'Svg' }))?.props.alt ?? '')
+      : (await panel.findAll({ type: 'Text' })).map(x => x.text).join('\n')
+  const botones = (await panel.findAll({ type: 'Button' })).map(b => b.text).join('\n')
+  await panel.unmount()
+  return `${texto}\n${botones}`
+}
+
+ingles('en inglés, el mapa y la terminal no dejan textos en español', async ($, on) => {
+  await sesionCorta($, on)
+  const svg = await textoDe($, 'desktop')
+  for (const t of ['OPUS 5.5 ORCHESTRATES', 'AGENTS RUNNING · 1', '✓ rule', '✗ failed', 'now: idle', 'session log', 'launched · buscar', 'rule → Haiku 5.5', 'error · save history', '✗ not saved', 'context 42% of 200k', 'Agent map: Opus 5.5 orchestrates']) {
+    expect(svg).toContain(t)
+  }
+  const term = await textoDe($, 'terminal')
+  for (const t of ['AGENT MAP · Opus 5.5 orchestrates', 'RUNNING · 1', 'Plan failed · 3s', 'SESSION LOG', 'BACK TO THE ORCHESTRATOR', 'now: idle', 'context [42% of 200k]']) {
+    expect(term).toContain(t)
+  }
+  // palabras que solo aparecen en los textos en español
+  for (const texto of [svg, term]) {
+    expect(texto).not.toMatch(/AGENTES|ORQUESTA|ahora:|registro|REGISTRO|entregó|falló|regla|guardado|sesión|consultas|esfuerzo|herramientas|contexto|trabajando|en espera|historial|HISTORIAL|DISPONIBLES|genéricos|tus agentes/)
+  }
+})
+
+prueba('en español, "de vuelta al orquestador" de la terminal ya no deja el estado en inglés', async ($, on) => {
+  await sesionCorta($, on)
+  const term = await textoDe($, 'terminal')
+  expect(term).toContain('Plan falló · 3s')
+  expect(term).not.toContain('Plan failed')
+})
+
+prueba('con auto, el ajuste language de Claude Code decide', { options: { idioma: 'auto' } }, async ($, on) => {
+  on('settings.read', () => ({ value: { language: 'english' } }))
+  await sesionCorta($, on)
+  expect(await textoDe($, 'desktop')).toContain('AGENTS RUNNING · 1')
+})
+
+prueba('con auto y language en español, el mapa sale en español', { options: { idioma: 'auto' } }, async ($, on) => {
+  on('settings.read', () => ({ value: { language: 'spanish' } }))
+  await sesionCorta($, on)
+  expect(await textoDe($, 'desktop')).toContain('AGENTES EN EJECUCIÓN · 1')
+})
+
+prueba('/mapa-agentes en guarda el idioma en /config; si no se puede, cambia solo en la sesión', async ($, on) => {
+  const pedidos: unknown[] = []
+  let rechazar = false
+  let lanzar = false
+  on('config.set', (_, e) => {
+    pedidos.push({ key: e.key, value: e.value })
+    if (lanzar) throw new Error('no /config row with key mapa-agentes.idioma')
+    return rechazar ? { deny: 'bloqueado por la organización' } : { value: e.value }
+  })
+  on('settings.read', () => ({ value: { language: 'spanish' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const invalidados: string[] = []
+  on('ui.invalidate', (_, e) => {
+    invalidados.push(e.event)
+    return { value: undefined }
+  })
+  const correr = async (args: string) => (await $.command.run({ command: 'mapa-agentes', args } as never)).text
+
+  expect(await correr('')).toBe('Mapa de agentes abierto.')
+  expect(await correr('fr')).toContain('/mapa-agentes es|en|auto')
+  expect(pedidos).toEqual([])
+
+  expect(await correr('en')).toBe('Agent map language: English.')
+  // con auto responde en el idioma que resultará (aquí, el ajuste language en español)
+  expect(await correr(' AUTO ')).toBe('Idioma del mapa: automático.')
+  expect(pedidos).toEqual([{ key: 'mapa-agentes.idioma', value: 'en' }, { key: 'mapa-agentes.idioma', value: 'auto' }])
+
+  rechazar = true
+  expect(invalidados).toEqual([])
+  expect(await correr('en')).toBe('Agent map language: English, not saved: it goes back to the /config one when the mod reloads (bloqueado por la organización).')
+  // el panel ya habla inglés, sin recargar el mod: se pide redibujarlo y rehacer /config
+  expect(invalidados).toEqual(['ui.render', 'config.describe'])
+  expect(await correr('')).toBe('Agent map opened.')
+  // como en `claude -p`: /config no tiene la fila y set lanza; auto vuelve a resolver el idioma
+  rechazar = false
+  lanzar = true
+  expect(await correr('auto')).toMatch(/^Idioma del mapa: automático, sin guardar: vuelve al de \/config cuando el mod se recargue \(.+\)\.$/)
+  expect(await correr('')).toBe('Mapa de agentes abierto.')
+})
+
+ingles('/config muestra las filas del mod en el idioma activo', async ($, on) => {
+  const PROV = { plugin: 'mapa-agentes', tier: 'user' } as const
+  // lo que respondería el motor: la fila tal como viene
+  on('config.describe', (_, e) => ({ label: e.label, isHidden: e.isHidden, ...(e.description !== undefined ? { description: e.description } : {}) }))
+  const fila = (key: string, label: string) => $.config.describe({ key, label, isHidden: false, provider: PROV })
+  expect(await fila('mapa-agentes.idioma', 'Idioma')).toMatchObject({ label: 'Language', isHidden: false })
+  expect((await fila('mapa-agentes.familia_por_defecto', 'Familia por defecto')).label).toBe('Default family')
+  // una fila que no es del mod queda como estaba
+  expect((await fila('theme', 'Theme')).label).toBe('Theme')
 })
