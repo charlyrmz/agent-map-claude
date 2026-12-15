@@ -3,7 +3,7 @@ export type Familia = 'fable' | 'opus' | 'sonnet' | 'haiku' | 'otro'
 export type Orquestador = {
   model: string
   effort: string
-  estado: 'en espera' | 'pensando' | 'herramienta'
+  estado: 'espera' | 'pensando' | 'herramienta'
   herramientaActual: string
   contextoPct: number | null
   contextoTokens: number | null
@@ -26,7 +26,7 @@ export type Agente = {
   descripcion: string
   model: string
   origen: OrigenModelo
-  estado: 'en ejecución' | 'completed' | 'failed' | 'stopped'
+  estado: 'ejecutando' | 'completed' | 'failed' | 'stopped'
   inicio: number
   fin: number | null
   herramientas: number
@@ -44,13 +44,26 @@ export type Advisor = {
   turnoConsulta: number | null
 }
 
-export type Entrada = {
-  t: number
-  quien: string
-  que: string
-  detalle: string
-  tono: 'agente' | 'orq' | 'advisor' | 'ok' | 'error' | 'regla'
-}
+/** Dónde falló la contabilidad interna del mod (el texto está en hooks/textos.ts). */
+export type Donde =
+  | 'abrirSesion' | 'medirContexto' | 'cargarHistorial' | 'migrarHistorial' | 'guardarHistorial'
+  | 'agenteDisponible' | 'inicioTurno' | 'finTurno' | 'turnoTeammate' | 'pasoModelo'
+  | 'contarAdvisor' | 'contarHerramienta' | 'finHerramienta' | 'tipoAgente' | 'reanudarAgente'
+  | 'anotarAgente' | 'anotarEntrega' | 'contarFallo' | 'cerrarSesion' | 'reloj'
+
+/**
+ * Una línea del registro de sesión: qué pasó, con sus datos, no la frase ya escrita; así
+ * se puede mostrar en cualquier idioma. `agente`: el tipo del subagente.
+ */
+export type Entrada = { t: number } & (
+  | { evento: 'lanzado'; agente: string; descripcion: string; origen: OrigenModelo; origenPedido: OrigenModelo; pedido: string; modelo: string }
+  | { evento: 'reanudado'; agente: string; modelo: string }
+  /** `status`: el del motor (completed, failed, killed…); `via`: subagente o turno de teammate */
+  | { evento: 'entrega'; agente: string; status: string; via: 'handback' | 'turno'; duracion: number }
+  | { evento: 'advisor'; principal: boolean }
+  /** `motivo`: el mensaje del motor, tal cual */
+  | { evento: 'error'; donde: Donde; motivo: string }
+)
 
 /** `atendida`: el orquestador ya siguió con otra herramienta o terminó el turno */
 export type Entrega = { tipo: string; descripcion: string; estado: string; t: number; duracion: number; atendida: boolean } | null

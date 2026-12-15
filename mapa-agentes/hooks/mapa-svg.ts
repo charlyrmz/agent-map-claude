@@ -1,5 +1,6 @@
 import type { Advisor, Agente, Agregado, Entrada, Entrega, Familia, Guardado, Orquestador, TipoAgente } from '../types'
 import { type ConfigReglas, REGLAS_POR_DEFECTO, avisoAjustes, familiaDeModelo, familiaPrevista, modeloCorto } from './reglas'
+import { type Textos, es } from './textos'
 
 export type DatosMapa = {
   o: Orquestador
@@ -17,6 +18,8 @@ export type DatosMapa = {
   guardado?: Guardado
   /** opciones de /config; sin ellas, las reglas de fábrica */
   reglas?: ConfigReglas
+  /** los textos del idioma elegido; sin ellos, español */
+  t?: Textos
 }
 
 export const GENERICOS = ['Explore', 'Plan', 'general-purpose', 'claude-code-guide', 'web-fetch', 'statusline-setup', 'claude']
@@ -74,28 +77,57 @@ export const renglones = (s: string, px: number, fs: number, max = 2): string[] 
   return out
 }
 
-const hora = (t: number) => {
+export const hora = (t: number) => {
   const d = new Date(t)
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-const grupoDe = (nombre: string, source: string) => {
+export const corto = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+
+const grupoDe = (nombre: string, source: string, T: Textos) => {
   const i = nombre.indexOf(':')
   if (i > 0) return nombre.slice(0, i)
-  if (GENERICOS.includes(nombre)) return 'genéricos'
-  if (esPropio(source)) return 'tus agentes'
-  return source && source !== 'built-in' ? source : 'genéricos'
+  if (GENERICOS.includes(nombre)) return T.grupos.genericos
+  if (esPropio(source)) return T.grupos.propios
+  return source && source !== 'built-in' ? source : T.grupos.genericos
+}
+
+/** Una línea del registro, dicha en el idioma de `T`: quién, qué, detalle y su color. */
+export const lineaRegistro = (r: Entrada, T: Textos): { quien: string; que: string; detalle: string; tono: 'agente' | 'advisor' | 'ok' | 'error' | 'regla' } => {
+  const R = T.registro
+  switch (r.evento) {
+    case 'lanzado': {
+      const detalle =
+        r.origen === 'forzado'
+          ? R.forzado(T.origen[r.origenPedido], familiaDeModelo(r.pedido), modeloCorto(r.modelo))
+          : r.origen === 'heredado'
+            ? modeloCorto(r.modelo)
+            : R.conOrigen(T.origen[r.origen], modeloCorto(r.modelo))
+      const tono = r.origen === 'forzado' || r.origen === 'regla' || r.origen === 'ajuste' ? 'regla' : 'agente'
+      return { quien: r.agente, que: R.lanzado(corto(r.descripcion, 28)), detalle, tono }
+    }
+    case 'reanudado':
+      return { quien: r.agente, que: R.reanudado, detalle: modeloCorto(r.modelo), tono: 'agente' }
+    case 'entrega': {
+      const ok = r.status === 'completed'
+      return { quien: r.agente, que: ok ? R.entregaVia[r.via] : r.status === 'failed' ? R.fallo : R.detenido, detalle: R.entrega(r.duracion), tono: ok ? 'ok' : 'error' }
+    }
+    case 'advisor':
+      return { quien: 'advisor', que: R.consultado, detalle: r.principal ? R.porOrquestador : R.porSubagente, tono: 'advisor' }
+    case 'error':
+      return { quien: 'mapa-agentes', que: R.error(T.donde[r.donde]), detalle: r.motivo, tono: 'error' }
+  }
 }
 
 /**
  * Si el historial de esta sesión se está guardando. En ámbar cuando ya terminó un turno y
  * no se guardó nada: no hubo error, pero algo lo está impidiendo.
  */
-export const estadoGuardado = (g: Guardado, turnos: number) =>
-  g.error !== '' ? { texto: '✗ no se guardó', color: COLOR.err } :
-  g.t !== null ? { texto: `guardado ${hora(g.t)}`, color: COLOR.dim } :
-  { texto: 'sesión sin guardar aún', color: turnos > 1 ? COLOR.amarillo : COLOR.dim }
+export const estadoGuardado = (g: Guardado, turnos: number, T: Textos = es) =>
+  g.error !== '' ? { texto: T.guardado.error, color: COLOR.err } :
+  g.t !== null ? { texto: T.guardado.ok(hora(g.t)), color: COLOR.dim } :
+  { texto: T.guardado.pendiente, color: turnos > 1 ? COLOR.amarillo : COLOR.dim }
 
 /** agentes definidos por la persona (~/.claude/agents o .claude/agents del proyecto) */
 export const esPropio = (source: string) => /user|project|local/i.test(source)
@@ -125,10 +157,10 @@ const enlace = (x1: number, y1: number, x2: number, y2: number, c: string, activ
 
 /** 42000 → "42s"; 75000 → "1m 15s" */
 /** "22% de 1M": solo con el porcentaje no se sabe si habla de 200k, de 400k o de 1M */
-export const contexto = (pct: number | null, ventana: number | null) => {
+export const contexto = (pct: number | null, ventana: number | null, T: Textos = es) => {
   if (pct === null) return '—'
   if (ventana === null || ventana <= 0) return `${pct}%`
-  return `${pct}% de ${ventana >= 1_000_000 ? `${Number((ventana / 1_000_000).toFixed(1))}M` : `${Math.round(ventana / 1000)}k`}`
+  return T.contexto(pct, ventana >= 1_000_000 ? `${Number((ventana / 1_000_000).toFixed(1))}M` : `${Math.round(ventana / 1000)}k`)
 }
 
 export const transcurrido = (ms: number) => {
@@ -142,12 +174,6 @@ export const transcurrido = (ms: number) => {
 // cangrejo, que llega al 92 % de sus 3.2 s, nunca se vería.
 const fase = (ahora: number, dur: number) => ` begin="-${((ahora / 1000) % dur).toFixed(2)}s"`
 
-const dos = (n: number) => String(n).padStart(2, '0')
-/** 1764300000000 → "28/11/2025" */
-const fecha = (t: number) => {
-  const d = new Date(t)
-  return `${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()}`
-}
 
 // ---------------------------------------------------------------- cangrejo
 // Pixel art de 12×9 celdas. `cq` quieto (parpadea), `ct` trabajando (patas y
@@ -209,7 +235,8 @@ const PASO_DISP = 4
 const escalon = (n: number, paso: number) => Math.ceil(n / paso) * paso
 
 export const construirMapa = (d: DatosMapa) => {
-  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist, guardado = { t: null, error: '' }, reglas = REGLAS_POR_DEFECTO } = d
+  const { o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist, guardado = { t: null, error: '' }, reglas = REGLAS_POR_DEFECTO, t: T = es } = d
+  const M = T.mapa
   const familiaDe = (tipo: string) => familiaPrevista(tipo, reglas).familia
   const partes: string[] = []
   const P = (s: string) => partes.push(s)
@@ -219,20 +246,20 @@ export const construirMapa = (d: DatosMapa) => {
   const modelo = modeloCorto(o.model) || 'Claude'
   const alias = famOrq === 'otro' ? o.model : famOrq
   const totalInv = Object.values(inv).reduce((s, n) => s + n, 0)
-  const corriendo = ags.filter(a => a.estado === 'en ejecución')
-  const recientes = ags.filter(a => a.estado !== 'en ejecución').slice(-Math.max(0, 6 - corriendo.length)).reverse()
-  const activo = o.estado !== 'en espera'
+  const corriendo = ags.filter(a => a.estado === 'ejecutando')
+  const recientes = ags.filter(a => a.estado !== 'ejecutando').slice(-Math.max(0, 6 - corriendo.length)).reverse()
+  const activo = o.estado !== 'espera'
   const advEsteTurno = adv.turnoConsulta !== null && adv.turnoConsulta === o.turnos && activo
 
   // ---- encabezado y leyenda
-  P(`<text x="${W / 2}" y="22" font-size="13" font-weight="700" text-anchor="middle" fill="${COLOR.texto}">CLAUDE CODE · MAPA DE AGENTES · <tspan fill="${cOrq}">${esc(modelo.toUpperCase())} ORQUESTA</tspan> · <tspan fill="${COLOR.haiku}">${totalInv} SUBAGENTES</tspan></text>`)
+  P(`<text x="${W / 2}" y="22" font-size="13" font-weight="700" text-anchor="middle" fill="${COLOR.texto}">${esc(M.encabezado)}<tspan fill="${cOrq}">${esc(M.orquesta(modelo.toUpperCase()))}</tspan> · <tspan fill="${COLOR.haiku}">${esc(M.subagentes(totalInv))}</tspan></text>`)
   const leyenda: [string, string][] = [
-    [COLOR.fable, 'fable · a pedido'],
-    [COLOR.opus, 'opus · planifica'],
-    [COLOR.sonnet, 'sonnet · programa'],
-    [COLOR.haiku, 'haiku · explora'],
-    [COLOR.herr, 'herramientas'],
-    [COLOR.adv, 'advisor'],
+    [COLOR.fable, M.leyenda.fable],
+    [COLOR.opus, M.leyenda.opus],
+    [COLOR.sonnet, M.leyenda.sonnet],
+    [COLOR.haiku, M.leyenda.haiku],
+    [COLOR.herr, M.leyenda.herramientas],
+    [COLOR.adv, M.leyenda.advisor],
   ]
   // cada entrada ocupa lo que mide su texto (~6 px por letra): seis no caben a paso fijo
   let lx = 14
@@ -247,21 +274,21 @@ export const construirMapa = (d: DatosMapa) => {
   const OX = 230, OY = 60, OW = 350, OH = 100
   P(caja(OX, OY, OW, OH, cOrq, { glow: activo }))
   P(franja(OX, OY, OW, cOrq))
-  P(cangrejo(OX + 14, OY + 38, 52, cOrq, o.estado === 'en espera' ? 'quieto' : 'trabajando'))
+  P(cangrejo(OX + 14, OY + 38, 52, cOrq, o.estado === 'espera' ? 'quieto' : 'trabajando'))
   const tx = OX + 80
-  P(txt(OX + 10, OY + 15, `${modelo} · ORQUESTADOR`, { c: cOrq, b: true, fs: 12 }))
-  P(txt(tx, OY + 36, reglas.activas ? '★ dirige · reparte · revisa' : '★ dirige · reglas apagadas', { c: COLOR.amarillo, fs: 10 }))
+  P(txt(OX + 10, OY + 15, M.orq.titulo(modelo), { c: cOrq, b: true, fs: 12 }))
+  P(txt(tx, OY + 36, reglas.activas ? M.orq.lema : M.orq.lemaSinReglas, { c: COLOR.amarillo, fs: 10 }))
   const ahoraTxt =
-    o.estado === 'en espera' ? 'en espera' :
-    o.estado === 'herramienta' ? `usando ${o.herramientaActual}…` : 'pensando…'
-  P(txt(tx, OY + 54, `ahora: ${cabe(ahoraTxt, OW - 130)}`, { c: activo ? COLOR.texto : COLOR.dim }))
-  P(txt(tx, OY + 70, 'esfuerzo', { c: COLOR.dim, fs: 10 }))
+    o.estado === 'espera' ? M.orq.espera :
+    o.estado === 'herramienta' ? M.orq.usando(o.herramientaActual) : M.orq.pensando
+  P(txt(tx, OY + 54, M.orq.ahora(cabe(ahoraTxt, OW - 130)), { c: activo ? COLOR.texto : COLOR.dim }))
+  P(txt(tx, OY + 70, M.orq.esfuerzo, { c: COLOR.dim, fs: 10 }))
   P(barraEsfuerzo(tx + 58, OY + 70, o.effort))
   P(txt(tx + 100, OY + 70, o.effort || '—', { c: COLOR.amarillo, fs: 10 }))
   P(txt(tx, OY + 86, `--model ${alias}`, { c: COLOR.dim, fs: 10 }))
   if (o.contextoPct !== null) {
     const cc = o.contextoPct > 80 ? COLOR.err : o.contextoPct > 60 ? COLOR.amarillo : COLOR.herr
-    P(txt(OX + OW - 12, OY + 86, `contexto ${contexto(o.contextoPct, o.ventana)}`, { c: cc, fs: 10, a: 'end' }))
+    P(txt(OX + OW - 12, OY + 86, M.orq.contexto(contexto(o.contextoPct, o.ventana, T)), { c: cc, fs: 10, a: 'end' }))
   }
 
   // ---- advisor (izquierda)
@@ -272,30 +299,26 @@ export const construirMapa = (d: DatosMapa) => {
     advL.push(txt(AX + 10, ay, cabe(s, AW - 20, fs), { c, fs, b }))
     ay += fs + 5
   }
-  linea('ADVISOR', COLOR.adv, 12, true)
+  const A = M.advisor
+  linea(A.titulo, COLOR.adv, 12, true)
   ay += 5
-  linea(adv.consultas > 0 ? 'de guardia' : 'sin consultas aún', COLOR.adv)
+  linea(adv.consultas > 0 ? A.deGuardia : A.sinConsultas, COLOR.adv)
   ay += 4
-  linea('◆ antes de un plan', COLOR.texto, 10, true)
-  linea('revisa la sesión completa:', COLOR.dim)
-  linea('cada herramienta y', COLOR.dim)
-  linea('cada resultado', COLOR.dim)
+  linea(A.antesDePlan, COLOR.texto, 10, true)
+  A.revisa.forEach(l => linea(l, COLOR.dim))
   ay += 4
-  linea(`consultas ${adv.consultas}`, COLOR.texto, 10, true)
-  linea(`última ${adv.ultima !== null ? hora(adv.ultima) : '—'}`)
-  linea(`pedida por ${adv.pedidaPor ?? '—'}`)
+  linea(A.consultas(adv.consultas), COLOR.texto, 10, true)
+  linea(A.ultima(adv.ultima !== null ? hora(adv.ultima) : '—'))
+  linea(A.pedidaPor(adv.pedidaPor !== null ? T.pedidaPor[adv.pedidaPor] : '—'))
   ay += 4
-  linea('callado en los turnos', COLOR.dim)
-  linea('de rutina', COLOR.dim)
+  A.callado.forEach(l => linea(l, COLOR.dim))
   ay += 4
   if (advEsteTurno) {
     advL.push(`<rect x="${AX + 4}" y="${ay - 11}" width="${AW - 8}" height="16" fill="${COLOR.adv}" opacity="0.25"><animate attributeName="opacity" values="0.15;0.4;0.15" dur="1.2s"${fase(ahora, 1.2)} repeatCount="indefinite"/></rect>`)
-    linea('◆ consultado en este turno', COLOR.adv, 10, true)
+    linea(A.esteTurno, COLOR.adv, 10, true)
     ay += 2
   }
-  linea('nunca escribe código:', COLOR.dim)
-  linea('el orquestador aplica', COLOR.dim)
-  linea('el consejo', COLOR.dim)
+  A.nuncaEscribe.forEach(l => linea(l, COLOR.dim))
   const AH = ay - AY + 2
   P(caja(AX, AY, AW, AH, COLOR.adv, { glow: advEsteTurno }))
   P(franja(AX, AY, AW, COLOR.adv))
@@ -312,9 +335,9 @@ export const construirMapa = (d: DatosMapa) => {
   const HH = 34 + FILAS_HERR * 17 + 18
   P(caja(HX, HY, HW, HH, COLOR.herr, { glow: o.estado === 'herramienta' }))
   P(franja(HX, HY, HW, COLOR.herr))
-  P(txt(HX + 10, HY + 15, 'HERRAMIENTAS · orquestador', { c: COLOR.herr, b: true }))
-  P(txt(HX + HW - 10, HY + 15, `llamadas ${totalHerr}`, { c: COLOR.texto, a: 'end' }))
-  if (top.length === 0) P(txt(HX + 10, HY + 40, 'aún sin llamadas', { c: COLOR.dim, fs: 10 }))
+  P(txt(HX + 10, HY + 15, M.herramientas.titulo, { c: COLOR.herr, b: true }))
+  P(txt(HX + HW - 10, HY + 15, M.herramientas.llamadas(totalHerr), { c: COLOR.texto, a: 'end' }))
+  if (top.length === 0) P(txt(HX + 10, HY + 40, M.herramientas.sinLlamadas, { c: COLOR.dim, fs: 10 }))
   top.forEach(([nombre, n], i) => {
     const y = HY + 40 + i * 17
     P(txt(HX + 10, y, cabe(nombre, 90, 10), { fs: 10 }))
@@ -324,7 +347,7 @@ export const construirMapa = (d: DatosMapa) => {
     P(txt(HX + 360, y, `×${n}`, { fs: 10 }))
     P(txt(HX + HW - 10, y, `${Math.round((n / Math.max(1, totalHerr)) * 100)}%`, { c: i === 0 ? COLOR.opus : COLOR.herr, fs: 10, a: 'end' }))
   })
-  P(txt(HX + 10, HY + HH - 8, o.herramientaActual ? `en curso · ${o.herramientaActual}` : 'en curso · —', { c: o.herramientaActual ? COLOR.amarillo : COLOR.dim, fs: 10 }))
+  P(txt(HX + 10, HY + HH - 8, M.herramientas.enCurso(o.herramientaActual || '—'), { c: o.herramientaActual ? COLOR.amarillo : COLOR.dim, fs: 10 }))
 
   // ---- agentes disponibles
   const DX = HX, DW = HW
@@ -337,7 +360,7 @@ export const construirMapa = (d: DatosMapa) => {
   const grupos = new Map<string, string[]>()
   for (const n of nombres) {
     const t = ts.find(x => x.name === n)
-    const g = grupoDe(n, t?.source ?? '')
+    const g = grupoDe(n, t?.source ?? '', T)
     grupos.set(g, [...(grupos.get(g) ?? []), n])
   }
   const izq: { g?: string; n?: string }[] = []
@@ -351,13 +374,13 @@ export const construirMapa = (d: DatosMapa) => {
   const DH = 34 + filas * 15 + 22
   P(caja(DX, DY, DW, DH, COLOR.haiku))
   P(franja(DX, DY, DW, COLOR.haiku))
-  P(txt(DX + 10, DY + 15, `AGENTES DISPONIBLES · ${ts.length}`, { c: COLOR.haiku, b: true }))
-  P(txt(DX + DW - 10, DY + 15, `${totalInv} invocaciones en la sesión`, { c: COLOR.texto, fs: 10, a: 'end' }))
+  P(txt(DX + 10, DY + 15, M.disponibles.titulo(ts.length), { c: COLOR.haiku, b: true }))
+  P(txt(DX + DW - 10, DY + 15, M.disponibles.invocaciones(totalInv), { c: COLOR.texto, fs: 10, a: 'end' }))
   const colIzq = DX + 10, colDer = DX + DW / 2 + 8, anchoCol = DW / 2 - 18
   izq.forEach((f, i) => {
     const y = DY + 38 + i * 15
     if (f.g !== undefined) {
-      P(txt(colIzq, y, cabe(f.g.toUpperCase(), anchoCol, 9), { c: f.g === 'genéricos' ? COLOR.dim : COLOR.amarillo, fs: 9, b: true }))
+      P(txt(colIzq, y, cabe(f.g.toUpperCase(), anchoCol, 9), { c: f.g === T.grupos.genericos ? COLOR.dim : COLOR.amarillo, fs: 9, b: true }))
       return
     }
     const n = f.n ?? ''
@@ -366,7 +389,7 @@ export const construirMapa = (d: DatosMapa) => {
     P(txt(colIzq + 20, y, cabe(n, anchoCol - 50, 10), { fs: 10, c: inv[n] ? COLOR.texto : COLOR.dim }))
     P(txt(colIzq + anchoCol, y, `×${inv[n] ?? 0}`, { fs: 10, a: 'end', c: inv[n] ? COLOR.haiku : COLOR.dim }))
   })
-  if (der.length === 0) P(txt(colDer, DY + 38, 'ninguna todavía', { c: COLOR.dim, fs: 10 }))
+  if (der.length === 0) P(txt(colDer, DY + 38, M.disponibles.ninguna, { c: COLOR.dim, fs: 10 }))
   der.forEach(([n, k], i) => {
     const y = DY + 38 + i * 15
     const ultimo = [...ags].reverse().find(a => a.tipo === n)
@@ -375,7 +398,7 @@ export const construirMapa = (d: DatosMapa) => {
     P(txt(colDer + 18, y, cabe(n, anchoCol - 48, 10), { fs: 10 }))
     P(txt(colDer + anchoCol, y, `×${k}`, { fs: 10, a: 'end', c: COLOR.haiku }))
   })
-  P(txt(DX + 10, DY + DH - 8, todos ? '▲ mostrando todos los tipos' : `▼ genéricos e invocados · ${ts.length} tipos en total`, { c: COLOR.dim, fs: 9 }))
+  P(txt(DX + 10, DY + DH - 8, todos ? M.disponibles.todos : M.disponibles.algunos(ts.length), { c: COLOR.dim, fs: 9 }))
 
   // ---- agentes en ejecución (cuadrícula de 3)
   const EX = HX, EW = HW
@@ -390,13 +413,13 @@ export const construirMapa = (d: DatosMapa) => {
   const EH = 28 + filasT * (CH + GAP) - GAP + MARGEN
   P(caja(EX, EY, EW, EH, COLOR.haiku, { glow: corriendo.length > 0 }))
   P(franja(EX, EY, EW, COLOR.haiku))
-  P(txt(EX + 10, EY + 15, `AGENTES EN EJECUCIÓN · ${corriendo.length}`, { c: COLOR.haiku, b: true }))
-  P(txt(EX + EW - 10, EY + 15, corriendo.length > 0 ? 'trabajando' : 'en espera', { c: corriendo.length > 0 ? COLOR.amarillo : COLOR.dim, fs: 10, a: 'end' }))
-  if (tarjetas.length === 0) P(txt(EX + EW / 2, EY + 28 + (EH - 28) / 2, 'ningún subagente trabajando ahora', { c: COLOR.dim, fs: 10, a: 'middle' }))
+  P(txt(EX + 10, EY + 15, M.ejecucion.titulo(corriendo.length), { c: COLOR.haiku, b: true }))
+  P(txt(EX + EW - 10, EY + 15, corriendo.length > 0 ? M.ejecucion.trabajando : M.ejecucion.espera, { c: corriendo.length > 0 ? COLOR.amarillo : COLOR.dim, fs: 10, a: 'end' }))
+  if (tarjetas.length === 0) P(txt(EX + EW / 2, EY + 28 + (EH - 28) / 2, M.ejecucion.ninguno, { c: COLOR.dim, fs: 10, a: 'middle' }))
   tarjetas.forEach((a, i) => {
     const cx = EX + MARGEN + (i % 3) * (CW + GAP)
     const cy = EY + 28 + Math.floor(i / 3) * (CH + GAP)
-    const vivo = a.estado === 'en ejecución'
+    const vivo = a.estado === 'ejecutando'
     const fam = familiaDeModelo(a.model)
     const cm = colorFamilia(fam)
     const cb = vivo ? cm : a.estado === 'completed' ? COLOR.ok : COLOR.err
@@ -404,9 +427,9 @@ export const construirMapa = (d: DatosMapa) => {
     P(caja(cx, cy, CW, CH, cb, { glow: vivo }))
     const t = ts.find(x => x.name === a.tipo)
     P(`<rect x="${cx + 7}" y="${cy + 7}" width="6" height="6" fill="${cb}"/>`)
-    const origen = a.origen === 'regla' ? '✓ regla' : a.origen === 'ajuste' ? '⚙ ajuste' : a.origen === 'pedido' ? '✎ pedido' : a.origen === 'definido' ? '◆ definido' : a.origen === 'forzado' ? '⛓ forzado' : 'heredado'
+    const origen = T.insignia[a.origen]
     const cOrigen = a.origen === 'forzado' || a.origen === 'pedido' || a.origen === 'ajuste' ? COLOR.amarillo : a.origen === 'regla' ? COLOR.ok : a.origen === 'definido' ? COLOR.texto : COLOR.dim
-    P(txt(cx + 17, cy + 13, cabe(`${grupoDe(a.tipo, t?.source ?? '')}${a.segundoPlano ? ' · bg' : ''}`, CW - 24 - (origen.length + 1) * 5.4, 9), { c: COLOR.dim, fs: 9 }))
+    P(txt(cx + 17, cy + 13, cabe(`${grupoDe(a.tipo, t?.source ?? '', T)}${a.segundoPlano ? M.ejecucion.segundoPlano : ''}`, CW - 24 - (origen.length + 1) * 5.4, 9), { c: COLOR.dim, fs: 9 }))
     P(txt(cx + CW - 7, cy + 13, origen, { c: cOrigen, fs: 9, a: 'end' }))
     P(cangrejo(cx + 8, cy + 22, 26, cm, vivo ? 'trabajando' : reciente && a.estado === 'completed' ? 'salta' : 'plano', ahora, a.fin ?? 0))
     const nombre = a.tipo.includes(':') ? a.tipo.slice(a.tipo.indexOf(':') + 1) : a.tipo
@@ -418,10 +441,10 @@ export const construirMapa = (d: DatosMapa) => {
     renglones(a.descripcion, CW - 16, 9).forEach((r, j) => P(txt(cx + 8, cy + 75 + j * 11, r, { c: COLOR.dim, fs: 9 })))
     const dur = a.fin !== null ? ` ${Math.max(1, Math.round((a.fin - a.inicio) / 1000))}s` : ''
     const estado = vivo
-      ? `${a.ultimaHerramienta ? `usando ${a.ultimaHerramienta}` : 'trabajando'}`
-      : `${a.estado === 'completed' ? '✓ entregó' : a.estado === 'failed' ? '✗ falló' : '■ detenido'}${dur}`
+      ? a.ultimaHerramienta ? M.ejecucion.usando(a.ultimaHerramienta) : M.ejecucion.trabajando
+      : `${T.fin[a.estado === 'ejecutando' ? 'stopped' : a.estado]}${dur}`
     // el conteo va a la derecha y con sitio propio: un nombre largo de herramienta no lo corta
-    const conteo = `${a.herramientas} herr.`
+    const conteo = M.ejecucion.herramientas(a.herramientas)
     const cEstado = vivo ? COLOR.amarillo : cb
     P(txt(cx + 8, cy + 101, cabe(estado, CW - 16 - (conteo.length + 1) * 5.4, 9), { c: cEstado, fs: 9 }))
     P(txt(cx + CW - 8, cy + 101, conteo, { c: cEstado, fs: 9, a: 'end' }))
@@ -437,45 +460,44 @@ export const construirMapa = (d: DatosMapa) => {
   P(caja(VX, VY, VW, VH, cOrq, { glow: entregaReciente || revisando }))
   if (revisando) P(`<rect id="revisando" x="${VX + 1}" y="${VY + 1}" width="${VW - 2}" height="${VH - 2}" rx="3" fill="${cOrq}" opacity="0.1"><animate attributeName="opacity" values="0.02;0.2;0.02" dur="3s"${fase(ahora, 3)} repeatCount="indefinite"/></rect>`)
   P(cangrejo(VX + 10, VY + 10, 32, cOrq, entregaReciente ? 'salta' : 'quieto', ahora, ent?.t ?? 0))
-  P(txt(VX + 52, VY + 19, 'de vuelta al orquestador', { c: cOrq, b: true }))
+  P(txt(VX + 52, VY + 19, M.vuelta.titulo, { c: cOrq, b: true }))
   P(txt(VX + 52, VY + 35, cabe(
     ent === null
-      ? `${modelo} recibe · revisa`
-      : `${ent.tipo} ${ent.estado === 'completed' ? 'entregó' : ent.estado === 'failed' ? 'falló' : 'se detuvo'} · ${ent.duracion}s → ${modelo} revisa`,
+      ? M.vuelta.sinEntrega(modelo)
+      : M.vuelta.entrega(ent.tipo, ent.estado === 'completed' ? M.vuelta.entrego : ent.estado === 'failed' ? M.vuelta.fallo : M.vuelta.detuvo, ent.duracion, modelo),
     VW - 60, 10), { c: COLOR.texto, fs: 10 }))
 
   // ---- historial del proyecto (izquierda, bajo el advisor; alto fijo)
   const IX = AX, IW = AW, IY = AY + AH + 24, IH = 187
   P(caja(IX, IY, IW, IH, COLOR.dim))
   P(franja(IX, IY, IW, COLOR.dim))
-  P(txt(IX + 10, IY + 15, 'HISTORIAL · proyecto', { b: true, fs: 12 }))
+  const I = M.historial
+  P(txt(IX + 10, IY + 15, I.titulo, { b: true, fs: 12 }))
   if (hist === null) {
-    P(txt(IX + 10, IY + 37, 'sin historial aún', { c: COLOR.dim, fs: 10 }))
-    P(txt(IX + 10, IY + 52, 'se guarda al terminar', { c: COLOR.dim, fs: 10 }))
-    P(txt(IX + 10, IY + 67, 'cada turno', { c: COLOR.dim, fs: 10 }))
+    I.vacio.forEach((l, i) => P(txt(IX + 10, IY + 37 + i * 15, l, { c: COLOR.dim, fs: 10 })))
   } else {
     const fi = (y: number, s: string, o: { c?: string; b?: boolean } = {}) => P(txt(IX + 10, IY + y, cabe(s, IW - 20, 10), { fs: 10, ...o }))
-    fi(37, `sesiones ${hist.sesiones}`, { b: true })
-    fi(52, `llamadas (orq.) ${hist.llamadas}`)
-    fi(67, `${hist.porSesion} por sesión`, { c: COLOR.dim })
-    fi(82, `subagentes ${hist.subagentes}${hist.fallidos > 0 ? ` · ${hist.fallidos} fallaron` : ''}`)
-    fi(101, hist.topAgentes.length > 0 ? 'más usados' : 'sin subagentes aún', { c: COLOR.dim })
+    fi(37, I.sesiones(hist.sesiones), { b: true })
+    fi(52, I.llamadas(hist.llamadas))
+    fi(67, I.porSesion(hist.porSesion), { c: COLOR.dim })
+    fi(82, I.subagentes(hist.subagentes, hist.fallidos))
+    fi(101, hist.topAgentes.length > 0 ? I.masUsados : I.sinSubagentes, { c: COLOR.dim })
     hist.topAgentes.forEach(([n, k], i) => {
       const y = IY + 116 + i * 15
       P(`<rect x="${IX + 12}" y="${y - 8}" width="8" height="8" fill="${colorFamilia(familiaDe(n))}"/>`)
       P(txt(IX + 26, y, cabe(n, IW - 70, 10), { fs: 10 }))
       P(txt(IX + IW - 10, y, `×${k}`, { fs: 10, a: 'end', c: COLOR.haiku }))
     })
-    if (hist.desde !== null) fi(IH - 25, `desde ${fecha(hist.desde)}`, { c: COLOR.dim })
+    if (hist.desde !== null) fi(IH - 25, I.desde(T.fecha(hist.desde)), { c: COLOR.dim })
   }
-  const eg = estadoGuardado(guardado, o.turnos)
+  const eg = estadoGuardado(guardado, o.turnos, T)
   P(txt(IX + 10, IY + IH - 10, eg.texto, { c: eg.color, fs: 10 }))
 
   // ---- línea lateral del advisor: "antes de terminar" (pasa bajo el historial)
   const ladoX = AX + 24
   P(`<line x1="${ladoX}" y1="${IY + IH}" x2="${ladoX}" y2="${VY + VH / 2}" stroke="${COLOR.adv}" stroke-width="1.2" stroke-dasharray="2 4" opacity="0.55"/>`)
   P(enlace(ladoX, VY + VH / 2, VX - 2, VY + VH / 2, COLOR.adv, false, ahora))
-  P(txt(ladoX + 8, VY + VH / 2 - 6, '◆ antes de terminar', { c: COLOR.adv, fs: 10 }))
+  P(txt(ladoX + 8, VY + VH / 2 - 6, A.antesDeTerminar, { c: COLOR.adv, fs: 10 }))
 
   // ---- registro de sesión
   const RX = 10, RW = W - 20, RY = VY + VH + 22
@@ -483,18 +505,19 @@ export const construirMapa = (d: DatosMapa) => {
   const RH = 28 + FILAS_REGISTRO * 15 + 6
   P(caja(RX, RY, RW, RH, COLOR.borde))
   P(franja(RX, RY, RW, COLOR.dim))
-  P(txt(RX + 10, RY + 15, 'registro de sesión', { c: COLOR.texto, b: true }))
-  const aviso = avisoAjustes(reglas.invalidas)
+  P(txt(RX + 10, RY + 15, T.registro.titulo, { c: COLOR.texto, b: true }))
+  const aviso = avisoAjustes(reglas.invalidas, T)
   if (aviso !== '') P(txt(RX + RW - 10, RY + 15, cabe(aviso, RW - 160, 10), { c: COLOR.err, fs: 10, a: 'end' }))
-  if (ultimas.length === 0) P(txt(RX + 10, RY + 38, 'vacío', { c: COLOR.dim, fs: 10 }))
-  const tono = (t: Entrada['tono']) =>
-    t === 'ok' ? COLOR.ok : t === 'error' ? COLOR.err : t === 'advisor' ? COLOR.adv : t === 'orq' ? COLOR.opus : t === 'regla' ? COLOR.amarillo : COLOR.haiku
-  ultimas.forEach((r, i) => {
+  if (ultimas.length === 0) P(txt(RX + 10, RY + 38, T.registro.vacio, { c: COLOR.dim, fs: 10 }))
+  const tono = (t: ReturnType<typeof lineaRegistro>['tono']) =>
+    t === 'ok' ? COLOR.ok : t === 'error' ? COLOR.err : t === 'advisor' ? COLOR.adv : t === 'regla' ? COLOR.amarillo : COLOR.haiku
+  ultimas.forEach((entrada, i) => {
     const y = RY + 38 + i * 15
-    P(txt(RX + 10, y, hora(r.t), { c: COLOR.dim, fs: 10 }))
+    const r = lineaRegistro(entrada, T)
+    P(txt(RX + 10, y, hora(entrada.t), { c: COLOR.dim, fs: 10 }))
     P(txt(RX + 80, y, cabe(r.quien, 170, 10), { c: tono(r.tono), fs: 10, b: true }))
     // el motivo de un error no cabe en la última columna: usa también la de en medio
-    if (r.tono === 'error' && r.que.startsWith('error')) {
+    if (entrada.evento === 'error') {
       P(txt(RX + 260, y, cabe(`${r.que} · ${r.detalle}`, RW - 270, 10), { c: COLOR.err, fs: 10 }))
       return
     }
@@ -510,10 +533,10 @@ export const construirMapa = (d: DatosMapa) => {
   const subFam = ultimoVivo !== undefined ? familiaDeModelo(ultimoVivo.model) : 'haiku'
   const est = (et: string, v: string, c: string) => `<tspan fill="${COLOR.dim}">${et} </tspan><tspan fill="${c}">[${esc(v)}]</tspan>  `
   P(`<text x="14" y="${SY + 16}" font-size="10">${
-    est(subFam, corriendo.length > 0 ? 'trabajando' : 'quietos', corriendo.length > 0 ? COLOR.amarillo : COLOR.dim)
-  }${est('subagentes', `${corriendo.length}/${totalInv}`, COLOR.haiku)}${
-    est('advisor', advEsteTurno ? 'consultado' : adv.consultas > 0 ? 'esperando' : 'sin uso', COLOR.adv)
-  }${est('contexto', contexto(o.contextoPct, o.ventana), COLOR.herr)}</text>`)
+    est(subFam, corriendo.length > 0 ? M.estado.trabajando : M.estado.quietos, corriendo.length > 0 ? COLOR.amarillo : COLOR.dim)
+  }${est(M.estado.subagentes, `${corriendo.length}/${totalInv}`, COLOR.haiku)}${
+    est(M.estado.advisor, advEsteTurno ? M.estado.consultado : adv.consultas > 0 ? M.estado.esperando : M.estado.sinUso, COLOR.adv)
+  }${est(M.estado.contexto, contexto(o.contextoPct, o.ventana, T), COLOR.herr)}</text>`)
 
   const H = SY + 28
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${FONT}">
@@ -527,6 +550,6 @@ export const construirMapa = (d: DatosMapa) => {
 ${partes.join('\n')}
 </svg>`
 
-  const alt = `Mapa de agentes: ${modelo} orquesta, ${ahoraTxt}; ${corriendo.length} subagentes en ejecución de ${totalInv} invocados; ${totalHerr} llamadas a herramientas; advisor con ${adv.consultas} consultas.`
+  const alt = M.alt(modelo, ahoraTxt, corriendo.length, totalInv, totalHerr, adv.consultas)
   return { svg, alt, ancho: W, alto: H }
 }

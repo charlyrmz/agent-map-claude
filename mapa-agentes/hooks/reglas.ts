@@ -1,4 +1,5 @@
 import type { Familia } from '../types'
+import { type Textos, es } from './textos'
 
 // Reglas de modelo por tipo de subagente:
 //   opus   → pensar, analizar, planificar, revisar
@@ -62,8 +63,8 @@ export const familiaDeRegla = (tipo: string, porDefecto: Fam = 'sonnet'): Fam =>
  * El aviso de las asignaciones mal escritas, que el panel dibuja tal cual: se calcula de
  * las opciones, sin escribir estado desde el dibujo. Vacío si no hay ninguna.
  */
-export const avisoAjustes = (invalidas: readonly string[]) =>
-  invalidas.length === 0 ? '' : `⚙ ${invalidas.length === 1 ? 'asignación ignorada' : `${invalidas.length} asignaciones ignoradas`}: ${invalidas.join(', ')}`
+export const avisoAjustes = (invalidas: readonly string[], T: Textos = es) =>
+  invalidas.length === 0 ? '' : T.ajustes.ignoradas(invalidas)
 
 /** La familia que tocaría a un tipo: su asignación; si no hay, el patrón o la por defecto. */
 export const familiaPrevista = (tipo: string, cfg: ConfigReglas = REGLAS_POR_DEFECTO): { familia: Fam; deAjuste: boolean } => {

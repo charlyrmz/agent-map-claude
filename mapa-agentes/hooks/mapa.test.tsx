@@ -125,7 +125,7 @@ test('el mapa refleja reglas, herramientas, subagentes y entregas', async ($, on
 // las actualizaciones habituales no deben cambiar el alto del mapa.
 test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', () => {
   const o: Orquestador = {
-    model: 'claude-opus-5-5', effort: 'high', estado: 'en espera', herramientaActual: '',
+    model: 'claude-opus-5-5', effort: 'high', estado: 'espera', herramientaActual: '',
     contextoPct: 10, contextoTokens: 1000, ventana: 10000, turnos: 1, cwd: 'D:/proyecto',
   }
   const ts = [{ name: 'explorer', description: '', source: 'user' }, { name: 'general-purpose', description: '', source: 'built-in' }]
@@ -135,7 +135,7 @@ test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', 
   }
   const agente = (id: string): Agente => ({
     id, tipo: 'explorer', descripcion: 'buscar', model: 'claude-haiku-5-5', origen: 'regla',
-    estado: 'en ejecución', inicio: 0, fin: null, herramientas: 0, ultimaHerramienta: '', segundoPlano: false,
+    estado: 'ejecutando', inicio: 0, fin: null, herramientas: 0, ultimaHerramienta: '', segundoPlano: false,
   })
   const vacio = construirMapa(base).alto
   const lleno = construirMapa({
@@ -143,7 +143,7 @@ test('el alto del mapa no cambia con herramientas, agentes ni registro nuevos', 
     herrs: { Bash: 5, Read: 4, Edit: 3, Grep: 2, Glob: 1, Write: 1, WebSearch: 1 },
     inv: { explorer: 4 },
     ags: [agente('a'), agente('b'), agente('c'), agente('d')],
-    reg: Array.from({ length: 12 }, (_, i) => ({ t: i, quien: 'explorer', que: 'lanzado', detalle: 'haiku', tono: 'agente' as const })),
+    reg: Array.from({ length: 12 }, (_, i) => ({ t: i, evento: 'reanudado' as const, agente: 'explorer', modelo: 'claude-haiku-5-5' })),
     hist: {
       sesiones: 9, ejecuciones: 12, llamadas: 900, porSesion: 100, subagentes: 30, fallidos: 2, desde: 0,
       topAgentes: [['explorer', 20], ['reviewer', 6], ['implementer', 4]],
@@ -164,7 +164,7 @@ test('renglones reparte en dos, sin partir palabras, y corta lo que sobra', () =
 test('las tarjetas quedan centradas dentro de su recuadro', () => {
   const agente = (id: string): Agente => ({
     id, tipo: 'Explore', descripcion: 'Buscar usos de "atom" en register.tsx y en los tipos', model: 'claude-haiku-5-5', origen: 'regla',
-    estado: 'en ejecución', inicio: 0, fin: null, herramientas: 12, ultimaHerramienta: 'browser_batch', segundoPlano: true,
+    estado: 'ejecutando', inicio: 0, fin: null, herramientas: 12, ultimaHerramienta: 'browser_batch', segundoPlano: true,
   })
   const { svg } = construirMapa({
     o: { model: 'claude-opus-5-5', effort: 'high', estado: 'pensando', herramientaActual: '', contextoPct: 10, contextoTokens: 1, ventana: 10, turnos: 1, cwd: 'D:/p' },
@@ -905,4 +905,47 @@ test('las reglas se aplican a workflows y teammates, no a forks', async ($, on) 
   const fuente = String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
   expect(fuente.match(/✓ regla/g)?.length).toBe(2)
   await panel.unmount()
+})
+
+// La 0.3.0 guarda estados como códigos y el registro como eventos. Lo que dejó en el estado
+// una 0.2.x (otra etiqueta `shape`) se descarta al recargar, sin romper el dibujo; el
+// historial en `$.store` (solo conteos) se sigue leyendo igual.
+test('lo que guardó la 0.2 se descarta sin romper el panel y el historial sigue', async ($, on) => {
+  // tal como los guardó la 0.2.4, con su etiqueta; hasta que el mod escriba la clave
+  const viejos: Record<string, unknown> = {
+    orq: { shape: 'orq-2', value: { model: 'claude-opus-5-5', effort: 'high', estado: 'en espera', herramientaActual: '', contextoPct: 5, contextoTokens: 1, ventana: 10, turnos: 3, cwd: 'D:/p' } },
+    agentes: { shape: 'agentes-2', value: [{ id: 'v1', tipo: 'explorer', descripcion: 'viejo', model: 'claude-haiku-5-5', origen: 'regla', estado: 'en ejecución', inicio: 0, fin: null, herramientas: 0, ultimaHerramienta: '', segundoPlano: false }] },
+    registro: { shape: 'reg-2', value: [{ t: 1, quien: 'explorer', que: 'lanzado · viejo', detalle: 'regla → Haiku 5.5', tono: 'regla' }] },
+  }
+  on('state.get', (_, e, next) => (Object.hasOwn(viejos, e.key) ? { value: { value: viejos[e.key], version: 1 } } : next(e)) as never)
+  on('state.set', (_, e, next) => {
+    delete viejos[e.key]
+    return next(e)
+  })
+
+  const resumen: ResumenEjecucion = { sesion: 's0', inicio: 1, fin: 2, modelo: 'claude-opus-5-5', herramientas: { Bash: 7 }, agentes: { explorer: 2 }, fallidos: 0, advisor: 0 }
+  const store: Record<string, unknown> = { [claveEjecucion('d:/workspace/proyecto', 's0:1')]: empaquetar(resumen) }
+  conStore(on, store)
+  mock.clock(on, { now: 1_000_000 })
+  on('command.register', () => ({ value: { command: 'mapa-agentes' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.id', () => ({ value: 's1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200000 }, rateLimits: [] } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: 'D:/workspace/proyecto', surface: 'desktop', isInteractive: true })
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const panel = await $.ui.mount({ ...PANE, surface })
+    const texto =
+      surface === 'desktop'
+        ? String((await panel.find({ type: 'Svg' }))?.props.source ?? '')
+        : (await panel.findAll({ type: 'Text' })).map(x => x.text).join('\n')
+    await panel.unmount()
+    expect(texto).not.toContain('viejo')
+    expect(texto).toContain(surface === 'desktop' ? 'AGENTES EN EJECUCIÓN · 0' : 'EN EJECUCIÓN · 0')
+    expect(texto).toContain('ahora: en espera')
+    expect(texto).toContain(surface === 'desktop' ? 'llamadas (orq.) 7' : '7 llamadas del orquestador')
+  }
 })

@@ -5,6 +5,7 @@ import type {
   Advisor,
   Agente,
   Agregado,
+  Donde,
   Ejecucion,
   Entrada,
   Entrega,
@@ -28,31 +29,33 @@ import {
   proyectoDeGit,
   sobrantes,
 } from './historial'
-import { COLOR, colorFamilia, construirMapa, contexto, estadoGuardado, favoritos, transcurrido } from './mapa-svg'
+import { COLOR, colorFamilia, construirMapa, contexto, corto, estadoGuardado, favoritos, hora, lineaRegistro, transcurrido } from './mapa-svg'
 import { avisoAjustes, familiaDeModelo, familiaNoRespetada, familiaPrevista, leerConfig, modeloCorto } from './reglas'
+import { es } from './textos'
 
 const PANE = 'mapa-agentes'
-const TITULO = 'Mapa de agentes'
+// idioma de la interfaz; en la etapa 2 se elegirá desde /config
+const T = es
 
 // Cambia la etiqueta `shape` cuando cambie la forma de un valor: descarta lo
 // que guardó una versión anterior (sobrevive a la recarga).
 const orq = atom({ plugin: 'mapa-agentes', key: 'orq' } as const, {
   model: '',
   effort: '',
-  estado: 'en espera',
+  estado: 'espera',
   herramientaActual: '',
   contextoPct: null,
   contextoTokens: null,
   ventana: null,
   turnos: 0,
   cwd: '',
-} as Orquestador, { shape: 'orq-2' })
+} as Orquestador, { shape: 'orq-3' })
 const herramientas = atom({ plugin: 'mapa-agentes', key: 'herramientas' } as const, {} as Record<string, number>, { shape: 'herr-1' })
 const tipos = atom({ plugin: 'mapa-agentes', key: 'tipos' } as const, [] as TipoAgente[], { shape: 'tipos-1' })
 const invocaciones = atom({ plugin: 'mapa-agentes', key: 'invocaciones' } as const, {} as Record<string, number>, { shape: 'inv-1' })
-const agentes = atom({ plugin: 'mapa-agentes', key: 'agentes' } as const, [] as Agente[], { shape: 'agentes-2' })
+const agentes = atom({ plugin: 'mapa-agentes', key: 'agentes' } as const, [] as Agente[], { shape: 'agentes-3' })
 const advisor = atom({ plugin: 'mapa-agentes', key: 'advisor' } as const, { consultas: 0, ultima: null, pedidaPor: null, turnoConsulta: null } as Advisor, { shape: 'adv-2' })
-const registro = atom({ plugin: 'mapa-agentes', key: 'registro' } as const, [] as Entrada[], { shape: 'reg-2' })
+const registro = atom({ plugin: 'mapa-agentes', key: 'registro' } as const, [] as Entrada[], { shape: 'reg-3' })
 const entrega = atom({ plugin: 'mapa-agentes', key: 'entrega' } as const, null as Entrega, { shape: 'ent-3' })
 const verTodos = atom({ plugin: 'mapa-agentes', key: 'verTodos' } as const, false, { shape: 'ver-1' })
 // Si cambia el `shape` de un contador que se guarda en el historial (herramientas,
@@ -65,18 +68,12 @@ const proyecto = atom({ plugin: 'mapa-agentes', key: 'proyecto' } as const, '', 
 const historial = atom({ plugin: 'mapa-agentes', key: 'historial' } as const, null as Agregado | null, { shape: 'hist-1' })
 const guardado = atom({ plugin: 'mapa-agentes', key: 'guardado' } as const, { t: null, error: '' } as Guardado, { shape: 'guar-1' })
 
-const hora = (t: number) => {
-  const d = new Date(t)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-}
-
-const corto = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
-
-const anotar = async ($: EngineInterface, quien: string, que: string, detalle: string, tono: Entrada['tono']) => {
+/** anota qué pasó (no la frase: el texto se arma al dibujar, en el idioma elegido) */
+const anotar = async ($: EngineInterface, evento: DistributiveOmit<Entrada, 't'>) => {
   const t = await $.clock.now()
-  await update($, registro, list => [...(list ?? []), { t, quien, que, detalle, tono }].slice(-60))
+  await update($, registro, list => [...(list ?? []), { t, ...evento } as Entrada].slice(-60))
 }
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 
 /** el motivo, sin el nombre del mod que el motor le pone delante: la fila ya lo dice */
 const mensaje = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/^mapa-agentes: /, '')
@@ -88,15 +85,15 @@ const avisados = new Set<string>()
  * La contabilidad nunca debe tumbar una llamada del motor, pero un fallo callado tampoco
  * sirve: se anota en el registro del panel la primera vez que ocurre.
  */
-const seguro = async ($: EngineInterface, que: string, fn: () => Promise<unknown>) => {
+const seguro = async ($: EngineInterface, donde: Donde, fn: () => Promise<unknown>) => {
   try {
     await fn()
   } catch (err) {
-    const aviso = `${que}: ${mensaje(err)}`
+    const aviso = `${donde}: ${mensaje(err)}`
     if (avisados.has(aviso) || avisados.size >= 20) return
     avisados.add(aviso)
     try {
-      await anotar($, 'mapa-agentes', `error · ${que}`, mensaje(err), 'error')
+      await anotar($, { evento: 'error', donde, motivo: mensaje(err) })
     } catch {
       // ni el estado responde: no queda dónde avisar
     }
@@ -230,7 +227,7 @@ const guardarHistorial = ($: EngineInterface) =>
     }
     const propia = claveEjecucion(proy, ej.id)
     // aparte: si falla, lo de esta sesión se guarda igual
-    await seguro($, 'migrar historial', () => migrarV1($))
+    await seguro($, 'migrarHistorial', () => migrarV1($))
     try {
       await $.store.set(propia, empaquetar(resumen))
       for (const k of sobrantes(await $.store.keys(), propia)) await $.store.delete(k)
@@ -244,10 +241,10 @@ const guardarHistorial = ($: EngineInterface) =>
   })
 
 const estadoDeTarea = (s: string): Agente['estado'] =>
-  s === 'running' || s === 'pending' ? 'en ejecución' : s === 'completed' ? 'completed' : s === 'failed' ? 'failed' : 'stopped'
+  s === 'running' || s === 'pending' ? 'ejecutando' : s === 'completed' ? 'completed' : s === 'failed' ? 'failed' : 'stopped'
 
 /** Un agente terminó: cierra su tarjeta, llena "de vuelta al orquestador" y lo anota. */
-const entregar = async ($: EngineInterface, id: string, tipoAvisado: string, status: string, via: string) => {
+const entregar = async ($: EngineInterface, id: string, tipoAvisado: string, status: string, via: 'handback' | 'turno') => {
   const ahora = await $.clock.now()
   const previo = (await read($, agentes)).find(a => a.id === id)
   const tipo = previo?.tipo ?? tipoAvisado
@@ -256,13 +253,7 @@ const entregar = async ($: EngineInterface, id: string, tipoAvisado: string, sta
     l.map(a => (a.id === id ? { ...a, estado: estadoDeTarea(status), fin: ahora } : a)),
   )
   await update($, entrega, (): Entrega => ({ tipo, descripcion: previo?.descripcion ?? '', estado: status, t: ahora, duracion, atendida: false }))
-  await anotar(
-    $,
-    tipo,
-    status === 'completed' ? via : status === 'failed' ? 'falló' : 'detenido',
-    `entrega · ${duracion}s`,
-    status === 'completed' ? 'ok' : 'error',
-  )
+  await anotar($, { evento: 'entrega', agente: tipo, status, via, duracion })
 }
 
 /**
@@ -280,17 +271,17 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await seguro($, 'abrir sesión', async () => {
+    await seguro($, 'abrirSesion', async () => {
       if (!registrado) {
         await $.command.register({
           name: 'mapa-agentes',
-          description: 'Abre el panel del mapa de agentes',
+          description: T.comando.descripcion,
         })
         registrado = true
       }
       const model = await $.session.model()
       await update($, orq, (o): Orquestador => ({ ...o, model, cwd: e.cwd }))
-      await seguro($, 'medir contexto', () => medirContexto($))
+      await seguro($, 'medirContexto', () => medirContexto($))
       const lista = await $.agent.list()
       // agentes que ya existían antes de una recarga
       if (lista.length > 0) {
@@ -316,29 +307,29 @@ export const register: Register = (on, options) => {
       }
     })
     // aparte: si falla (p. ej. sin store), no impide lo anterior
-    await seguro($, 'cargar historial', async () => {
+    await seguro($, 'cargarHistorial', async () => {
       const sesion = await $.session.id()
       const inicio = await $.clock.now()
       await update($, ejecucion, prev => prev ?? { id: `${sesion}:${inicio}`, sesion, inicio, interactiva: e.isInteractive })
       await enFila(async () => {
-        await seguro($, 'migrar historial', () => migrarV1($))
+        await seguro($, 'migrarHistorial', () => migrarV1($))
         await cargarHistorial($, await $.store.keys(), await proyectoActual($))
       })
     })
-    void $.ui.open({ id: PANE, title: TITULO }).catch(() => undefined)
+    void $.ui.open({ id: PANE, title: T.titulo }).catch(() => undefined)
     return r
   })
 
   on('command.run', { command: 'mapa-agentes' }, async $ => {
-    await $.ui.open({ id: PANE, title: TITULO })
-    return { text: 'Mapa de agentes abierto.' }
+    await $.ui.open({ id: PANE, title: T.titulo })
+    return { text: T.comando.abierto }
   })
 
   // Tipos de agente que el motor ofrece al modelo.
   on('agent.offer', async ($, e, next) => {
     const r = await next(e)
     if (r.isOffered && e.agentId === undefined) {
-      await seguro($, 'agente disponible', () =>
+      await seguro($, 'agenteDisponible', () =>
         update($, tipos, list =>
           list.some(t => t.name === e.agent)
             ? list
@@ -352,7 +343,7 @@ export const register: Register = (on, options) => {
   on('session.measure', async ($, e, next) => {
     const pct = pctContexto(e.context)
     if (pct !== null) {
-      await seguro($, 'medir contexto', () =>
+      await seguro($, 'medirContexto', () =>
         update($, orq, (o): Orquestador => ({
           ...o,
           contextoPct: pct,
@@ -366,14 +357,14 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
-      await seguro($, 'inicio de turno', () => update($, orq, (o): Orquestador => ({ ...o, estado: 'pensando', turnos: o.turnos + 1 })))
+      await seguro($, 'inicioTurno', () => update($, orq, (o): Orquestador => ({ ...o, estado: 'pensando', turnos: o.turnos + 1 })))
     } else {
       const id = e.agentId
-      await seguro($, 'turno de teammate', async () => {
+      await seguro($, 'turnoTeammate', async () => {
         if (!(await esTeammate($, id))) return
         const inicio = await $.clock.now()
         await update($, agentes, l =>
-          l.map(a => (a.id === id ? { ...a, estado: 'en ejecución' as const, inicio, fin: null } : a)),
+          l.map(a => (a.id === id ? { ...a, estado: 'ejecutando' as const, inicio, fin: null } : a)),
         )
       })
     }
@@ -383,16 +374,16 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId === undefined) {
-      await seguro($, 'fin de turno', () => update($, orq, (o): Orquestador => ({ ...o, estado: 'en espera', herramientaActual: '' })))
-      await seguro($, 'fin de turno', () => atender($))
-      await seguro($, 'medir contexto', () => medirContexto($))
-      await seguro($, 'guardar historial', () => guardarHistorial($))
+      await seguro($, 'finTurno', () => update($, orq, (o): Orquestador => ({ ...o, estado: 'espera', herramientaActual: '' })))
+      await seguro($, 'finTurno', () => atender($))
+      await seguro($, 'medirContexto', () => medirContexto($))
+      await seguro($, 'guardarHistorial', () => guardarHistorial($))
     } else {
       const id = e.agentId
-      await seguro($, 'turno de teammate', async () => {
+      await seguro($, 'turnoTeammate', async () => {
         if (!(await esTeammate($, id))) return
         const estado = e.reason === 'answer' ? 'completed' : e.reason === 'aborted' ? 'killed' : 'failed'
-        await entregar($, id, 'teammate', estado, 'turno terminado')
+        await entregar($, id, 'teammate', estado, 'turno')
         if (estado === 'failed') await update($, fallidos, n => n + 1)
       })
     }
@@ -401,7 +392,7 @@ export const register: Register = (on, options) => {
 
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) {
-      await seguro($, 'paso del modelo', () =>
+      await seguro($, 'pasoModelo', () =>
         update($, orq, (o): Orquestador => ({
           ...o,
           model: e.model,
@@ -416,7 +407,7 @@ export const register: Register = (on, options) => {
     const usos = (r.serverToolUses ?? []).filter(u => u.name === 'advisor' && u.endedAt !== undefined)
     if (usos.length > 0) {
       const principal = e.agentId === undefined
-      await seguro($, 'contar advisor', async () => {
+      await seguro($, 'contarAdvisor', async () => {
         const o = await read($, orq)
         const t = await $.clock.now()
         await update($, advisor, (a): Advisor => ({
@@ -427,7 +418,7 @@ export const register: Register = (on, options) => {
         }))
         // El estado del orquestador no se toca: el paso llega cuando la consulta ya terminó,
         // y para entonces puede estar ejecutando otra herramienta.
-        await anotar($, 'advisor', 'consultado', principal ? 'pedido por el orquestador' : 'pedido por un subagente', 'advisor')
+        await anotar($, { evento: 'advisor', principal })
       })
     }
     return r
@@ -436,7 +427,7 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const tool = nombreHerramienta(String(e.tool))
     const agentId = e.agentId
-    await seguro($, 'contar herramienta', async () => {
+    await seguro($, 'contarHerramienta', async () => {
       if (agentId === undefined) {
         await update($, herramientas, m => ({ ...m, [tool]: (Object.hasOwn(m, tool) ? (m[tool] ?? 0) : 0) + 1 }))
         await update($, orq, (o): Orquestador => ({ ...o, estado: 'herramienta', herramientaActual: tool }))
@@ -449,7 +440,7 @@ export const register: Register = (on, options) => {
     })
     const ran = await next(e)
     if (agentId === undefined) {
-      await seguro($, 'fin de herramienta', () =>
+      await seguro($, 'finHerramienta', () =>
         update($, orq, (o): Orquestador => (o.herramientaActual === tool ? { ...o, estado: 'pensando', herramientaActual: '' } : o)),
       )
     }
@@ -467,7 +458,7 @@ export const register: Register = (on, options) => {
     let entrada = e
     let esDePlugin = tipo.includes(':')
     if (!esDePlugin) {
-      await seguro($, 'tipo de agente', async () => {
+      await seguro($, 'tipoAgente', async () => {
         const lista = await read($, tipos)
         esDePlugin = lista.find(t => t.name === tipo)?.source === 'plugin'
       })
@@ -501,17 +492,17 @@ export const register: Register = (on, options) => {
     // una reanudación vuelve a poner en marcha la tarjeta existente
     if (r.deny === undefined && e.resume) {
       const id = r.agentId ?? e.resume.agentId
-      await seguro($, 'reanudar agente', async () => {
+      await seguro($, 'reanudarAgente', async () => {
         await update($, agentes, list =>
-          list.map(a => (a.id === id ? { ...a, estado: 'en ejecución' as const, fin: null } : a)),
+          list.map(a => (a.id === id ? { ...a, estado: 'ejecutando' as const, fin: null } : a)),
         )
-        await anotar($, tipo, 'reanudado', modeloCorto(r.model), 'agente')
+        await anotar($, { evento: 'reanudado', agente: tipo, modelo: r.model })
       })
       return r
     }
     if (r.deny === undefined && r.agentId) {
       const id = r.agentId
-      await seguro($, 'anotar agente', async () => {
+      await seguro($, 'anotarAgente', async () => {
         const inicio = await $.clock.now()
         await update($, agentes, list =>
           [
@@ -522,7 +513,7 @@ export const register: Register = (on, options) => {
               descripcion: e.description,
               model: r.model,
               origen,
-              estado: 'en ejecución' as const,
+              estado: 'ejecutando' as const,
               inicio,
               fin: null,
               herramientas: 0,
@@ -533,14 +524,7 @@ export const register: Register = (on, options) => {
           ].slice(-40),
         )
         await update($, invocaciones, m => ({ ...m, [tipo]: (Object.hasOwn(m, tipo) ? (m[tipo] ?? 0) : 0) + 1 }))
-        const detalle =
-          origen === 'forzado'
-            ? `${origenPedido} ${familiaDeModelo(pedido)} · salió ${modeloCorto(r.model)}`
-            : origen === 'heredado'
-              ? modeloCorto(r.model)
-              : `${origen} → ${modeloCorto(r.model)}`
-        const tono = origen === 'forzado' || origen === 'regla' || origen === 'ajuste' ? 'regla' : 'agente'
-        await anotar($, tipo, `lanzado · ${corto(e.description, 28)}`, detalle, tono)
+        await anotar($, { evento: 'lanzado', agente: tipo, descripcion: e.description, origen, origenPedido, pedido, modelo: r.model })
       })
     }
     return r
@@ -548,9 +532,9 @@ export const register: Register = (on, options) => {
 
   on('agent.report', async ($, e, next) => {
     const r = await next(e)
-    await seguro($, 'anotar entrega', () => entregar($, e.agentId, e.subagentType, e.status, 'SubagentHandback'))
-    if (e.status === 'failed') await seguro($, 'contar fallo', () => update($, fallidos, n => n + 1))
-    await seguro($, 'guardar historial', () => guardarHistorial($))
+    await seguro($, 'anotarEntrega', () => entregar($, e.agentId, e.subagentType, e.status, 'handback'))
+    if (e.status === 'failed') await seguro($, 'contarFallo', () => update($, fallidos, n => n + 1))
+    await seguro($, 'guardarHistorial', () => guardarHistorial($))
     return r
   })
 
@@ -558,9 +542,9 @@ export const register: Register = (on, options) => {
   // sessionId y sin session.start: se cierra la ejecución y los contadores vuelven a
   // cero, para que lo que siga cuente como una ejecución nueva y no se sume a esta.
   on('session.end', async ($, e, next) => {
-    await seguro($, 'guardar historial', () => guardarHistorial($))
+    await seguro($, 'guardarHistorial', () => guardarHistorial($))
     if (e.reason === 'clear' || e.reason === 'resume') {
-      await seguro($, 'cerrar sesión', async () => {
+      await seguro($, 'cerrarSesion', async () => {
         await update($, ejecucion, () => null)
         await update($, herramientas, () => ({}))
         await update($, invocaciones, () => ({}))
@@ -593,21 +577,21 @@ export const register: Register = (on, options) => {
       reloj = $.clock.every(1000, () => {
         void seguro($, 'reloj', async () => {
           const lista = await read($, agentes)
-          if (lista.some(a => a.estado === 'en ejecución')) $.ui.invalidate('ui.render')
+          if (lista.some(a => a.estado === 'ejecutando')) $.ui.invalidate('ui.render')
         })
       })
     }
 
     const boton = (
       <Button key="ver-todos" plain onPress={() => update($, verTodos, v => !v)}>
-        {todos ? 'ver solo genéricos e invocados' : `ver los ${ts.length} tipos de agente`}
+        {todos ? T.boton.verGenericos : T.boton.verTodos(ts.length)}
       </Button>
     )
 
     // ---------- superficies con SVG: el mapa completo
     if (e.surface !== 'terminal' && 'Svg' in tabla && tabla.Svg) {
       const Svg = tabla.Svg
-      const mapa = construirMapa({ o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist, guardado: guar, reglas })
+      const mapa = construirMapa({ o, herrs, ts, inv, ags, adv, reg, ent, todos, ahora, hist, guardado: guar, reglas, t: T })
       const cols = e.props.bodyColumns ?? 80
       // el panel mide en celdas; a ~8px por celda, el mapa se ajusta a lo ancho
       const ancho = Math.min(mapa.ancho, Math.max(320, cols * 8))
@@ -622,10 +606,11 @@ export const register: Register = (on, options) => {
     }
 
     // ---------- terminal: versión de texto
+    const X = T.terminal
     const totalHerr = Object.values(herrs).reduce((s, n) => s + n, 0)
     const top = Object.entries(herrs).sort((a, b) => b[1] - a[1]).slice(0, 6)
-    const corriendo = ags.filter(a => a.estado === 'en ejecución')
-    const recientes = ags.filter(a => a.estado !== 'en ejecución').slice(-4).reverse()
+    const corriendo = ags.filter(a => a.estado === 'ejecutando')
+    const recientes = ags.filter(a => a.estado !== 'ejecutando').slice(-4).reverse()
     const totalInv = Object.values(inv).reduce((s, n) => s + n, 0)
     const modelo = modeloCorto(o.model) || '—'
     const visibles = todos ? ts.map(t => t.name) : favoritos(ts, Object.keys(inv))
@@ -641,39 +626,39 @@ export const register: Register = (on, options) => {
     )
 
     const tarjeta = (a: Agente) => {
-      const vivo = a.estado === 'en ejecución'
+      const vivo = a.estado === 'ejecutando'
       const c = colorFamilia(familiaDeModelo(a.model))
-      const fin = a.estado === 'completed' ? '✓ entregó' : a.estado === 'failed' ? '✗ falló' : '■ detenido'
+      const fin = T.fin[a.estado === 'ejecutando' ? 'stopped' : a.estado]
       const dur = a.fin !== null ? ` · ${Math.max(1, Math.round((a.fin - a.inicio) / 1000))}s` : ''
       return (
         <Text key={`ag-${a.id}`}>
           <Text color={c}>■ </Text>
           <Text bold>{corto(a.tipo, 22)}</Text>
-          <Text color={c}>{` ${modeloCorto(a.model)} · ${a.origen}`}</Text>
-          <Text dimColor>{vivo ? ` · ${transcurrido(ahora - a.inicio)} · ${a.ultimaHerramienta || 'trabajando'} · ${a.herramientas} herr.` : ` · ${fin}${dur}`}</Text>
+          <Text color={c}>{` ${modeloCorto(a.model)} · ${T.origen[a.origen]}`}</Text>
+          <Text dimColor>{vivo ? X.tarjetaViva(transcurrido(ahora - a.inicio), a.ultimaHerramienta, a.herramientas) : ` · ${fin}${dur}`}</Text>
         </Text>
       )
     }
 
     return (
       <Box flexDirection="column">
-        <Text bold>{`MAPA DE AGENTES · ${modelo} orquesta · ${totalInv} subagentes`}</Text>
+        <Text bold>{X.encabezado(modelo, totalInv)}</Text>
         <Text>
-          <Text color={COLOR.fable}>■ fable a pedido  </Text>
-          <Text color={COLOR.opus}>■ opus planifica  </Text>
-          <Text color={COLOR.sonnet}>■ sonnet programa  </Text>
-          <Text color={COLOR.haiku}>■ haiku explora</Text>
+          <Text color={COLOR.fable}>{X.leyenda.fable}</Text>
+          <Text color={COLOR.opus}>{X.leyenda.opus}</Text>
+          <Text color={COLOR.sonnet}>{X.leyenda.sonnet}</Text>
+          <Text color={COLOR.haiku}>{X.leyenda.haiku}</Text>
         </Text>
-        {seccion('adv', 'ADVISOR', COLOR.adv, `consultas ${adv.consultas}`, [
-          <Text key="a" dimColor>{adv.ultima !== null ? `última ${hora(adv.ultima)} · pedida por ${adv.pedidaPor ?? '—'}` : 'sin consultas en esta sesión'}</Text>,
+        {seccion('adv', X.advisor, COLOR.adv, X.consultas(adv.consultas), [
+          <Text key="a" dimColor>{adv.ultima !== null ? X.ultimaConsulta(hora(adv.ultima), adv.pedidaPor !== null ? T.pedidaPor[adv.pedidaPor] : '—') : X.sinConsultas}</Text>,
         ])}
-        {seccion('orq', 'ORQUESTADOR', COLOR.opus, `esfuerzo ${o.effort || '—'}`, [
-          <Text key="o">{`${modelo} · ahora: ${o.estado}${o.herramientaActual ? ` · ${o.herramientaActual}` : ''}`}</Text>,
+        {seccion('orq', X.orquestador, COLOR.opus, X.esfuerzo(o.effort || '—'), [
+          <Text key="o">{X.ahora(modelo, T.orqEstado[o.estado], o.herramientaActual)}</Text>,
         ])}
-        {seccion('herr', 'HERRAMIENTAS', COLOR.herr, `llamadas ${totalHerr}`, [
+        {seccion('herr', X.herramientas, COLOR.herr, X.llamadas(totalHerr), [
           ...top.map(([n, k]) => <Text key={`h-${n}`}>{`${n.padEnd(12)} ×${k} · ${Math.round((k / Math.max(1, totalHerr)) * 100)}%`}</Text>),
         ])}
-        {seccion('disp', `DISPONIBLES · ${ts.length}`, COLOR.haiku, `${totalInv} invocaciones`, [
+        {seccion('disp', X.disponibles(ts.length), COLOR.haiku, X.invocaciones(totalInv), [
           ...visibles.map(n => (
             <Text key={`t-${n}`}>
               <Text color={colorFamilia(familiaPrevista(n, reglas).familia)}>■ </Text>
@@ -682,25 +667,28 @@ export const register: Register = (on, options) => {
           )),
           ts.length > 0 ? boton : null,
         ])}
-        {seccion('run', `EN EJECUCIÓN · ${corriendo.length}`, COLOR.haiku, corriendo.length > 0 ? 'trabajando' : 'en espera', [
+        {seccion('run', X.enEjecucion(corriendo.length), COLOR.haiku, corriendo.length > 0 ? X.trabajando : X.espera, [
           ...corriendo.map(tarjeta),
           ...recientes.map(tarjeta),
         ])}
-        {seccion('vuelta', 'DE VUELTA AL ORQUESTADOR', COLOR.opus, '', [
-          <Text key="v">{ent === null ? 'sin entregas aún' : `${hora(ent.t)} · ${ent.tipo} ${ent.estado === 'completed' ? 'entregó' : ent.estado} · ${ent.duracion}s`}</Text>,
+        {seccion('vuelta', X.vuelta, COLOR.opus, '', [
+          <Text key="v">{ent === null ? X.sinEntregas : X.entrega(hora(ent.t), ent.tipo, ent.estado, ent.duracion)}</Text>,
         ])}
-        {seccion('reg', 'REGISTRO DE SESIÓN', COLOR.dim, avisoAjustes(reglas.invalidas), [
-          ...reg.slice(-8).map((r, i) => <Text key={`l-${i}`} color={r.tono === 'error' ? COLOR.err : COLOR.texto}>{`${hora(r.t)} ${corto(r.quien, 16).padEnd(16)} ${r.que} · ${r.detalle}`}</Text>),
+        {seccion('reg', T.registro.tituloTerminal, COLOR.dim, avisoAjustes(reglas.invalidas, T), [
+          ...reg.slice(-8).map((entrada, i) => {
+            const r = lineaRegistro(entrada, T)
+            return <Text key={`l-${i}`} color={r.tono === 'error' ? COLOR.err : COLOR.texto}>{`${hora(entrada.t)} ${corto(r.quien, 16).padEnd(16)} ${r.que} · ${r.detalle}`}</Text>
+          }),
         ])}
-        {seccion('hist', 'HISTORIAL DEL PROYECTO', COLOR.dim, hist ? `${hist.sesiones} sesiones` : '', [
+        {seccion('hist', X.historial, COLOR.dim, hist ? X.sesiones(hist.sesiones) : '', [
           <Text key="h">
             {hist
-              ? `${hist.llamadas} llamadas del orquestador · ${hist.porSesion}/sesión · ${hist.subagentes} subagentes · más usados: ${hist.topAgentes.map(([n, k]) => `${n} ×${k}`).join(', ') || '—'}`
-              : 'sin historial aún: se guarda al terminar cada turno'}
+              ? X.resumenHistorial(hist.llamadas, hist.porSesion, hist.subagentes, hist.topAgentes.map(([n, k]) => `${n} ×${k}`).join(', ') || '—')
+              : X.sinHistorial}
           </Text>,
-          <Text key="g" color={estadoGuardado(guar, o.turnos).color}>{estadoGuardado(guar, o.turnos).texto}</Text>,
+          <Text key="g" color={estadoGuardado(guar, o.turnos, T).color}>{estadoGuardado(guar, o.turnos, T).texto}</Text>,
         ])}
-        <Text dimColor>{`subagentes [${corriendo.length}/${totalInv}] · advisor [${adv.consultas > 0 ? 'esperando' : 'sin uso'}] · contexto [${contexto(o.contextoPct, o.ventana)}]`}</Text>
+        <Text dimColor>{X.pie(corriendo.length, totalInv, adv.consultas > 0, contexto(o.contextoPct, o.ventana, T))}</Text>
       </Box>
     )
   })
