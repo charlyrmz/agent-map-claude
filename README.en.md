@@ -15,11 +15,13 @@ when each subagent starts: Opus plans and reviews, Sonnet codes and Haiku explor
 > Unofficial personal project, not affiliated with or endorsed by Anthropic. Claude and
 > Claude Code are trademarks of Anthropic.
 
-![The agent map during a test with four subagents](docs/mapa_agentes.gif)
+![The agent map in English, with four subagents](docs/mapa_agentes_en.png)
 
-The map during a test with three `Explore` agents and one `general-purpose` agent in the
-background, shown here with the Spanish interface. Each card shows its model and where it
-came from: requested at launch or set by one of the mod's rules.
+The map in English, drawn from a simulated session (sample events sent through the mod's
+test engine): three `Explore` agents and one `general-purpose` agent in the background.
+Each card shows its model and where it came from: requested at launch or set by one of the
+mod's rules. The [animated version](docs/mapa_agentes.gif), recorded in a real session,
+shows the Spanish interface.
 
 ## Install
 

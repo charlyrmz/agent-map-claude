@@ -54,7 +54,7 @@ panel se vuelve a dibujar cada vez que cambia un valor que leyó. Las frases sal
 ├── .github/workflows/ci.yml         # valida el mod y corre sus pruebas en cada push
 ├── CHANGELOG.md                     # cambios de cada versión
 ├── README.en.md                     # versión corta en inglés de este README
-├── docs/                            # GIF del panel en una sesión real, ícono y portada
+├── docs/                            # GIF del panel en una sesión real, captura en inglés, ícono y portada
 └── mapa-agentes/                    # el mod
     ├── README.md                    # descripción en inglés para el directorio de plugins
     ├── .claude-plugin/              # manifiesto (nombre, versión, opciones) e ícono
