@@ -4,6 +4,28 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); l
 siguen [SemVer](https://semver.org/lang/es/). Mientras el mod esté en 0.x, una versión menor
 puede cambiar su comportamiento.
 
+## [0.3.0] - 2026-12-15
+
+### Agregado
+
+- Interfaz en inglés. La opción `idioma` de `/config` admite `auto` (por defecto), `es` y
+  `en`; con `auto`, el panel sigue el ajuste `language` de Claude Code y, si no está
+  definido, el idioma del sistema.
+- `/mapa-agentes es|en|auto` cambia el idioma y lo guarda en `/config`.
+- Las filas del mod en `/config` se muestran en el idioma activo.
+- README corto en inglés (`README.en.md`).
+
+### Cambiado
+
+- El estado de la sesión guarda qué pasó, no la frase ya escrita: los textos se arman al
+  dibujar. Si el mod se actualiza con una sesión abierta, el orquestador, las tarjetas y el
+  registro de esa sesión empiezan de cero; el historial del proyecto se conserva.
+
+### Corregido
+
+- En la terminal, "de vuelta al orquestador" ya no muestra el estado del agente en inglés
+  ("Plan failed" ahora es "Plan falló").
+
 ## [0.2.4] - 2026-12-10
 
 ### Cambiado
@@ -90,6 +112,7 @@ puede cambiar su comportamiento.
   entregas y el registro de la sesión; reglas de modelo por tipo de agente (Opus planifica,
   Sonnet programa, Haiku explora).
 
+[0.3.0]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.3.0
 [0.2.4]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.4
 [0.2.3]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.3
 [0.2.2]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.2

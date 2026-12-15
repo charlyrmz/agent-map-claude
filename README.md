@@ -1,5 +1,7 @@
 # Mapa de agentes para Claude Code
 
+**Español** · [English](README.en.md)
+
 <img src="docs/icono.svg" alt="Cangrejo en pixel art que sostiene un mapa" width="128">
 
 Mod de Claude Code que añade un panel lateral con el trabajo agéntico **en vivo**: qué
@@ -8,7 +10,7 @@ cada uno, cuándo entregan y qué queda en el registro de la sesión. Existe par
 orquestación deje de ser una caja negra: al delegar trabajo en subagentes se ve, sin
 leer la transcripción, quién trabaja, en qué y si el reparto de modelos es el correcto.
 Además aplica **reglas de modelo** al lanzar cada subagente: Opus planifica y revisa,
-Sonnet programa y Haiku explora.
+Sonnet programa y Haiku explora. El panel está en español y en inglés.
 
 **Stack:** TypeScript · API de mods (function hooks) de Claude Code 2.1.330 · SVG con
 animación SMIL · `claude plugin test` · GitHub Actions
@@ -36,19 +38,22 @@ flowchart LR
     H -- guarda por turno --> D[($.store<br/>historial por proyecto)]
     D -- totales --> S
     S -- read --> U[ui.render del panel]
+    X[textos.ts<br/>es · en] -- frases --> U
     U -- escritorio --> V[mapa-svg.ts<br/>SVG animado]
     U -- terminal --> T[versión de texto]
 ```
 
 El motor avisa de cada cosa que pasa (un turno, una herramienta, un subagente que
 arranca o entrega). Los hooks solo anotan esos hechos en el estado de la sesión, y el
-panel se vuelve a dibujar cada vez que cambia un valor que leyó.
+panel se vuelve a dibujar cada vez que cambia un valor que leyó. Las frases salen de
+`textos.ts` al dibujar, en el idioma elegido.
 
 ```
 .
 ├── .claude-plugin/marketplace.json  # hace del repo un marketplace: /plugin install
 ├── .github/workflows/ci.yml         # valida el mod y corre sus pruebas en cada push
 ├── CHANGELOG.md                     # cambios de cada versión
+├── README.en.md                     # versión corta en inglés de este README
 ├── docs/                            # GIF del panel en una sesión real, ícono y portada
 └── mapa-agentes/                    # el mod
     ├── README.md                    # descripción en inglés para el directorio de plugins
@@ -59,6 +64,7 @@ panel se vuelve a dibujar cada vez que cambia un valor que leyó.
     │   ├── reglas.ts                # tipo de agente → familia de modelo; nombres cortos
     │   ├── mapa-svg.ts              # construye el mapa SVG y el cangrejo en pixel art
     │   ├── historial.ts             # historial por proyecto: claves, validación, retención, totales
+    │   ├── textos.ts                # todos los textos del panel (es, en) y la elección del idioma
     │   └── mapa.test.tsx            # pruebas con el motor real (claude plugin test)
     └── types/index.d.ts             # contrato del estado y del historial guardado
 ```
@@ -79,6 +85,7 @@ recibidos por hooks que observan sin alterar nada (salvo el modelo en `agent.spa
 | `agent.report` | un subagente entrega | estado final, duración, "de vuelta al orquestador" |
 | `session.measure` | cuando una cifra de uso cambia | porcentaje de contexto usado |
 | `$.session.usage()` (consulta, no evento) | al iniciar y tras cada turno | porcentaje de contexto, como respaldo |
+| `$.settings.read({ key: 'language' })` (consulta) | al iniciar, con el idioma en `auto` | idioma del panel |
 
 El estado (`types/index.d.ts`) vive en `$.state`, que es **por sesión**: cada proyecto
 ve solo su propia actividad.
@@ -179,9 +186,10 @@ contiene otra familia, puede marcar forzado sin serlo.
 
 ### Las reglas se ajustan desde `/config`, sin editar patrones
 
-El manifiesto declara tres campos de `userConfig`, que aparecen en el menú `/config` y
+El manifiesto declara cuatro campos de `userConfig`, que aparecen en el menú `/config` y
 llegan al mod como `register(on, options)`; cambiar uno recarga el mod con los valores
-nuevos.
+nuevos. Tres son de las reglas; el cuarto, `idioma`, está en
+[Cómo correrlo](#cómo-correrlo).
 
 | Campo | Por defecto | Para qué |
 |---|---|---|
@@ -345,6 +353,40 @@ Una recarga en caliente conserva `$.state`, pero el código nuevo puede esperar 
 de datos. Cada átomo lleva una etiqueta (`agentes-2`, `adv-2`, …): al cambiar la forma se
 sube la etiqueta y el valor viejo se descarta en lugar de romper el dibujo.
 
+### El estado guarda qué pasó; los textos viven aparte
+
+Hasta la 0.2 el estado guardaba frases ya escritas: el orquestador estaba `'en espera'` y
+cada línea del registro llevaba su texto (`quien`, `que`, `detalle`). Traducir el panel así
+habría obligado a traducir también lo guardado, y cambiar de idioma a mitad de sesión
+dejaría el registro mezclado. En la 0.3.0 el estado guarda **códigos** y `textos.ts`
+decide **cómo se dice** al dibujar:
+
+| Dato | 0.2 | 0.3 |
+|---|---|---|
+| Estado del orquestador | `'en espera'` | `'espera'` |
+| Estado de un agente | `'en ejecución'` | `'ejecutando'` |
+| Línea del registro | `{ quien, que, detalle, tono }`, ya en español | `{ evento: 'lanzado', agente, modelo, … }`, dicha por `lineaRegistro(entrada, T)` |
+
+Cada idioma es un objeto con la forma del español (`en: Textos`, con
+`type Textos = typeof es`). Que falte una traducción no pasa en silencio: lo comprobé
+quitando una sola clave del inglés en una copia del repo.
+
+| Prueba | Resultado |
+|---|---|
+| `claude plugin validate --strict mapa-agentes` sin `comando.abierto` en `en` | `error TS2741: Property 'abierto' is missing…`, código de salida 1: el CI fallaría |
+| Mapa en español de la 0.3.0 contra el de la 0.2.4 (SVG, texto alternativo y versión de terminal, en cinco momentos de una sesión) | idéntico byte a byte |
+
+La segunda comparación se hizo con una prueba temporal, fuera del repo, que imprimía el
+mapa con cada versión. Dentro del repo, una prueba dibuja la sesión en inglés y exige que
+no quede ninguna palabra que solo exista en los textos en español. Como cambió la forma de
+tres átomos, sus etiquetas `shape` subieron (`orq-3`, `agentes-3`, `reg-3`); el historial
+en `$.store` solo guarda conteos y no cambió.
+
+**Una trampa del CI.** Con `auto`, el idioma depende del locale de la máquina: aquí es
+`es-MX`, pero en el runner de Ubuntu sería inglés y las pruebas viejas, escritas contra
+textos en español, fallarían solo allí. Por eso esas pruebas fijan `idioma: 'es'` y las de
+`auto` simulan el ajuste `language`.
+
 ### Requiere Claude Code 2.1.330 o posterior
 
 `agent.report`, el evento con el que se sabe que un subagente entregó, no existe en
@@ -379,6 +421,30 @@ En la app de escritorio: **+** junto al cuadro del prompt → **Plugins** → **
 marketplace** con `charlyrmz/agent-map-claude` → **Add plugin**.
 
 El panel se abre solo al iniciar la sesión; `/mapa-agentes` lo vuelve a abrir.
+
+**Elegir el idioma.** La opción `idioma` de `/config` admite `auto` (por defecto), `es` y
+`en`. También se cambia con el comando, que la guarda en `/config` como si se eligiera allí
+(el mod se recarga con el idioma nuevo):
+
+```
+/mapa-agentes es      # español
+/mapa-agentes en      # inglés
+/mapa-agentes auto    # automático
+```
+
+Con `auto`, el mod decide en este orden:
+
+| Paso | Fuente | Ejemplo |
+|---|---|---|
+| 1 | el ajuste `language` de Claude Code, que es texto libre | `"Mexican Spanish"` o `"responde en español"` → español; `"english"` → inglés |
+| 2 | si no está definido, el locale del sistema (`Intl`) | `es-MX` → español |
+| 3 | si ninguno es español | inglés |
+
+Cualquier idioma que no sea español cae en inglés, porque es el otro que hay (`estonian`,
+aunque empiece con "es", también). Si `/config` no se puede escribir (con `claude -p` no
+tiene filas de plugins, o una política lo bloquea), el comando cambia el idioma solo hasta
+que el mod se recargue y dice por qué. Las filas del mod en `/config` también se muestran
+en el idioma activo.
 
 **Actualizarlo** desde una shell; los cambios de cada versión están en
 [CHANGELOG.md](CHANGELOG.md):
@@ -435,6 +501,8 @@ tipos puesto a propósito en una copia del repo:
 - Probar Opus con Fable como advisor y medir cuánto cuesta cada consulta.
 - Distinguir las consultas al advisor que fallaron: hoy el motor no le pasa el resultado al
   hook (`serverToolUses` trae nombre, entrada y horas), así que una con error también cuenta.
+- Concordar los plurales del español (hoy se lee "1 SUBAGENTES"); en la 0.3.0 no se tocaron
+  para que el mapa en español quedara idéntico al de la 0.2.4.
 
 ## Cómo se construyó
 

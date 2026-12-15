@@ -3,7 +3,7 @@
 A side panel for Claude Code that shows, live, how your session works: what the main agent
 is doing, which tools it uses, which subagents it launches, which model each one runs on,
 and when they report back. It also picks a model for each subagent by its type, so planning
-goes to Opus, coding to Sonnet and exploration to Haiku. The panel's text is in Spanish.
+goes to Opus, coding to Sonnet and exploration to Haiku. The panel speaks English and Spanish.
 
 ![The panel during a session with four subagents](https://raw.githubusercontent.com/charlyrmz/agent-map-claude/main/docs/mapa_agentes.gif)
 
@@ -20,6 +20,13 @@ Claude Code are trademarks of Anthropic.*
 
 The desktop app shows an animated map; the terminal shows the same sections as text. The
 panel opens by itself, and `/mapa-agentes` opens it again.
+
+## Language
+
+Set the `idioma` option in `/config` to `auto` (default), `es` or `en`, or run
+`/mapa-agentes en`, `/mapa-agentes es` or `/mapa-agentes auto`, which saves it there. With
+`auto`, the panel follows Claude Code's `language` setting, then the system locale, and
+falls back to English.
 
 ## It changes the model of your subagents
 
@@ -41,7 +48,6 @@ Change it in `/config`:
 | `reglas_activas` | on | turn it off and the mod only observes |
 | `asignaciones` | empty | fixed model per type, e.g. `implementer=haiku, reviewer=opus` |
 | `familia_por_defecto` | `sonnet` | model for types that match no rule |
-
 ## What it runs, stores and sends
 
 - **Runs:** one command, `git rev-parse --path-format=absolute --git-common-dir`, to know
@@ -69,7 +75,9 @@ Claude Code 2.1.330 or later. Git is optional: without it, the history is kept p
 Panel lateral para Claude Code que muestra en vivo qué hace el agente principal, qué
 subagentes lanza, con qué modelo corre cada uno y cuándo entregan. Además elige el modelo de
 cada subagente según su tipo: Opus planifica, Sonnet programa y Haiku explora; se puede
-apagar en `/config`. Solo guarda conteos en tu equipo y no envía nada. Las decisiones de
-diseño están en el [README del repositorio](https://github.com/charlyrmz/agent-map-claude).
+apagar en `/config`. El panel está en español y en inglés: elige con la opción `idioma` de
+`/config` o con `/mapa-agentes es|en|auto`. Solo guarda conteos en tu equipo y no envía
+nada. Las decisiones de diseño están en el
+[README del repositorio](https://github.com/charlyrmz/agent-map-claude).
 
 MIT License.
