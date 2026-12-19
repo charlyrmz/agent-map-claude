@@ -53,7 +53,7 @@ panel se vuelve a dibujar cada vez que cambia un valor que leyó. Las frases sal
 ├── .claude-plugin/marketplace.json  # hace del repo un marketplace: /plugin install
 ├── .github/workflows/ci.yml         # valida el mod y corre sus pruebas en cada push
 ├── CHANGELOG.md                     # cambios de cada versión
-├── README.en.md                     # versión corta en inglés de este README
+├── README.en.md                     # guía de uso en inglés, con las decisiones en resumen
 ├── docs/                            # GIF del panel en una sesión real, captura en inglés, ícono y portada
 └── mapa-agentes/                    # el mod
     ├── README.md                    # descripción en inglés para el directorio de plugins
