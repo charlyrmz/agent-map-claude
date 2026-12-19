@@ -53,9 +53,12 @@ const esc = (s: string) =>
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
+/** cuántos caracteres caben en `px` con letra monoespaciada de tamaño `fs` (cada uno mide ~0.6 × fs) */
+const caben = (px: number, fs = 11) => Math.max(1, Math.floor(px / (fs * 0.6)))
+
 /** recorta un texto para que quepa en `px` con letra monoespaciada de tamaño `fs` */
 const cabe = (s: string, px: number, fs = 11) => {
-  const n = Math.max(1, Math.floor(px / (fs * 0.6)))
+  const n = caben(px, fs)
   return s.length > n ? `${s.slice(0, n - 1)}…` : s
 }
 
@@ -64,7 +67,7 @@ const cabe = (s: string, px: number, fs = 11) => {
  * que no entra en el último se corta con "…".
  */
 export const renglones = (s: string, px: number, fs: number, max = 2): string[] => {
-  const n = Math.max(1, Math.floor(px / (fs * 0.6)))
+  const n = caben(px, fs)
   const out: string[] = []
   let resto = s.trim().split(/\s+/).join(' ')
   while (resto.length > n && out.length < max - 1) {
@@ -461,11 +464,15 @@ export const construirMapa = (d: DatosMapa) => {
   if (revisando) P(`<rect id="revisando" x="${VX + 1}" y="${VY + 1}" width="${VW - 2}" height="${VH - 2}" rx="3" fill="${cOrq}" opacity="0.1"><animate attributeName="opacity" values="0.02;0.2;0.02" dur="3s"${fase(ahora, 3)} repeatCount="indefinite"/></rect>`)
   P(cangrejo(VX + 10, VY + 10, 32, cOrq, entregaReciente ? 'salta' : 'quieto', ahora, ent?.t ?? 0))
   P(txt(VX + 52, VY + 19, M.vuelta.titulo, { c: cOrq, b: true }))
-  P(txt(VX + 52, VY + 35, cabe(
-    ent === null
-      ? M.vuelta.sinEntrega(modelo)
-      : M.vuelta.entrega(ent.tipo, ent.estado === 'completed' ? M.vuelta.entrego : ent.estado === 'failed' ? M.vuelta.fallo : M.vuelta.detuvo, ent.duracion, modelo),
-    VW - 60, 10), { c: COLOR.texto, fs: 10 }))
+  const anchoVuelta = VW - 60
+  let vuelta = M.vuelta.sinEntrega(modelo)
+  if (ent !== null) {
+    const como = ent.estado === 'completed' ? M.vuelta.entrego : ent.estado === 'failed' ? M.vuelta.fallo : M.vuelta.detuvo
+    // si no cabe, se recorta el tipo: el estado y la duración quedan enteros
+    const cupo = caben(anchoVuelta, 10) - M.vuelta.entrega('', como, ent.duracion).length
+    vuelta = M.vuelta.entrega(corto(ent.tipo, Math.max(2, cupo)), como, ent.duracion)
+  }
+  P(txt(VX + 52, VY + 35, cabe(vuelta, anchoVuelta, 10), { c: COLOR.texto, fs: 10 }))
 
   // ---- historial del proyecto (izquierda, bajo el advisor; alto fijo)
   const IX = AX, IW = AW, IY = AY + AH + 24, IH = 187

@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import type { Agente, Orquestador, ResumenEjecucion } from '../types'
 import { agregar, claveEjecucion, clavesDe, empaquetar, leerEjecucion, leerV1, normalizarRuta, partesDeClave, proyectoDeGit, sobrantes } from './historial'
 import { COLOR, construirMapa, contexto, lineaRegistro, renglones, transcurrido } from './mapa-svg'
+import type { DatosMapa } from './mapa-svg'
 import { familiaDeModelo, familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
 import { TEXTOS, idiomaDeTexto, resolverIdioma } from './textos'
 
@@ -1004,6 +1005,99 @@ prueba('el registro guarda qué pasó y se dice en cada idioma', () => {
   const entrega = { t: 3, evento: 'entrega', agente: 'teammate', status: 'killed', via: 'turno', duracion: 4 } as const
   expect(lineaRegistro(entrega, TEXTOS.en)).toEqual({ quien: 'teammate', que: 'stopped', detalle: 'delivery · 4s', tono: 'error' })
 })
+
+/** Datos mínimos para `construirMapa`: Opus 5.5 orquesta y aún no pasa nada. */
+const datosMapa = (idioma: 'es' | 'en', extra: Partial<DatosMapa> = {}): DatosMapa => ({
+  o: {
+    model: 'claude-opus-5-5', effort: 'high', estado: 'espera', herramientaActual: '',
+    contextoPct: 10, contextoTokens: 1000, ventana: 10000, turnos: 1, cwd: 'D:/proyecto',
+  },
+  herrs: {}, ts: [], inv: {}, ags: [], reg: [], ent: null, todos: false, ahora: 1000, hist: null,
+  adv: { consultas: 0, ultima: null, pedidaPor: null, turnoConsulta: null },
+  t: TEXTOS[idioma],
+  ...extra,
+})
+
+/** El renglón bajo "de vuelta al orquestador" (el texto de 10 px que sigue a su título). */
+const lineaVuelta = (svg: string, titulo: string) => {
+  const m = svg.match(new RegExp(`>${titulo}</text>\\s*<text [^>]*>([^<]*)</text>`))
+  return m?.[1] ?? null
+}
+
+// El renglón cabe en 40 caracteres y "→ Opus 5.5 revisa" solo ya ocupaba la mitad: se
+// cortaba casi siempre. Dice qué agente entregó, cómo y en cuánto; si el tipo es largo,
+// se recorta el tipo y no el estado ni la duración.
+for (const [idioma, titulo, tipico, largo] of [
+  ['es', 'de vuelta al orquestador', 'Explore entregó · 16s', 'feature-dev:code-arch… se detuvo · 1200s'],
+  ['en', 'back to the orchestrator', 'Explore delivered · 16s', 'feature-dev:code-archit… stopped · 1200s'],
+] as const) {
+  prueba(`${idioma}: la línea de vuelta al orquestador cabe entera`, () => {
+    const entrega = (tipo: string, estado: string, duracion: number) =>
+      construirMapa(datosMapa(idioma, { ent: { tipo, descripcion: '', estado, t: 0, duracion, atendida: true } })).svg
+    expect(lineaVuelta(entrega('Explore', 'completed', 16), titulo)).toBe(tipico)
+    // el tipo largo se recorta y el estado y la duración quedan enteros, justo en los 40
+    // caracteres que caben
+    expect(lineaVuelta(entrega('feature-dev:code-architect', 'stopped', 1200), titulo)).toBe(largo)
+    // sin entregas todavía, el renglón explica qué pasará y cabe
+    expect(lineaVuelta(construirMapa(datosMapa(idioma)).svg, titulo)).toBe(idioma === 'es' ? 'Opus 5.5 recibe · revisa' : 'Opus 5.5 receives · reviews')
+  })
+}
+
+// Concordancia: las formas "n palabra" van en singular con 1 (y en plural con 0 o más de 1);
+// las formas "etiqueta n", las unidades y "herr." no cambian.
+for (const idioma of ['es', 'en'] as const) {
+  prueba(`${idioma}: los textos con "n palabra" concuerdan en singular y plural`, () => {
+    const t = TEXTOS[idioma]
+    const es = idioma === 'es'
+    expect(t.mapa.subagentes(1)).toBe(es ? '1 SUBAGENTE' : '1 SUBAGENT')
+    expect(t.mapa.subagentes(2)).toBe(es ? '2 SUBAGENTES' : '2 SUBAGENTS')
+    expect(t.mapa.subagentes(0)).toBe(es ? '0 SUBAGENTES' : '0 SUBAGENTS')
+    expect(t.mapa.disponibles.invocaciones(1)).toBe(es ? '1 invocación en la sesión' : '1 invocation this session')
+    expect(t.mapa.disponibles.invocaciones(2)).toBe(es ? '2 invocaciones en la sesión' : '2 invocations this session')
+    expect(t.mapa.disponibles.algunos(1)).toBe(es ? '▼ genéricos e invocados · 1 tipo en total' : '▼ generic and invoked · 1 type in total')
+    expect(t.mapa.disponibles.algunos(2)).toBe(es ? '▼ genéricos e invocados · 2 tipos en total' : '▼ generic and invoked · 2 types in total')
+    expect(t.boton.verTodos(1)).toBe(es ? 'ver el único tipo de agente' : 'show the only agent type')
+    expect(t.boton.verTodos(3)).toBe(es ? 'ver los 3 tipos de agente' : 'show all 3 agent types')
+    expect(t.mapa.ejecucion.herramientas(1)).toBe(es ? '1 herr.' : '1 tool')
+    expect(t.mapa.ejecucion.herramientas(2)).toBe(es ? '2 herr.' : '2 tools')
+    // "etiqueta n": sin cambios
+    expect(t.mapa.historial.sesiones(1)).toBe(es ? 'sesiones 1' : 'sessions 1')
+    expect(t.mapa.herramientas.llamadas(1)).toBe(es ? 'llamadas 1' : 'calls 1')
+    // fallos del historial: solo se muestran si hay
+    expect(t.mapa.historial.subagentes(5, 0)).toBe(es ? 'subagentes 5' : 'subagents 5')
+    expect(t.mapa.historial.subagentes(5, 1)).toBe(es ? 'subagentes 5 · 1 falló' : 'subagents 5 · 1 failed')
+    expect(t.mapa.historial.subagentes(5, 2)).toBe(es ? 'subagentes 5 · 2 fallaron' : 'subagents 5 · 2 failed')
+    // texto alternativo: cada palabra concuerda con su propio número
+    expect(t.mapa.alt('Opus 5.5', 'ahora', 1, 1, 1, 1)).toBe(es
+      ? 'Mapa de agentes: Opus 5.5 orquesta, ahora; 1 subagente en ejecución de 1 invocado; 1 llamada a herramientas; advisor con 1 consulta.'
+      : 'Agent map: Opus 5.5 orchestrates, ahora; 1 subagent running of 1 invoked; 1 tool call; advisor with 1 consultation.')
+    expect(t.mapa.alt('Opus 5.5', 'ahora', 2, 3, 0, 2)).toBe(es
+      ? 'Mapa de agentes: Opus 5.5 orquesta, ahora; 2 subagentes en ejecución de 3 invocados; 0 llamadas a herramientas; advisor con 2 consultas.'
+      : 'Agent map: Opus 5.5 orchestrates, ahora; 2 subagents running of 3 invoked; 0 tool calls; advisor with 2 consultations.')
+    // terminal
+    expect(t.terminal.encabezado('Opus 5.5', 1)).toBe(es ? 'MAPA DE AGENTES · Opus 5.5 orquesta · 1 subagente' : 'AGENT MAP · Opus 5.5 orchestrates · 1 subagent')
+    expect(t.terminal.encabezado('Opus 5.5', 2)).toBe(es ? 'MAPA DE AGENTES · Opus 5.5 orquesta · 2 subagentes' : 'AGENT MAP · Opus 5.5 orchestrates · 2 subagents')
+    expect(t.terminal.invocaciones(1)).toBe(es ? '1 invocación' : '1 invocation')
+    expect(t.terminal.invocaciones(2)).toBe(es ? '2 invocaciones' : '2 invocations')
+    expect(t.terminal.sesiones(1)).toBe(es ? '1 sesión' : '1 session')
+    expect(t.terminal.sesiones(0)).toBe(es ? '0 sesiones' : '0 sessions')
+    // el primer argumento es el tiempo transcurrido
+    expect(t.terminal.tarjetaViva('16s', 'Read', 1)).toBe(es ? ' · 16s · Read · 1 herr.' : ' · 16s · Read · 1 tool')
+    expect(t.terminal.tarjetaViva('16s', 'Read', 2)).toBe(es ? ' · 16s · Read · 2 herr.' : ' · 16s · Read · 2 tools')
+    expect(t.terminal.resumenHistorial(1, 4, 1, 'Explore')).toBe(es
+      ? '1 llamada del orquestador · 4/sesión · 1 subagente · más usados: Explore'
+      : '1 orchestrator call · 4/session · 1 subagent · most used: Explore')
+    expect(t.terminal.resumenHistorial(2, 4, 3, 'Explore')).toBe(es
+      ? '2 llamadas del orquestador · 4/sesión · 3 subagentes · más usados: Explore'
+      : '2 orchestrator calls · 4/session · 3 subagents · most used: Explore')
+  })
+
+  prueba(`${idioma}: el mapa con un subagente dice "1 subagente" en el SVG y en el texto alternativo`, () => {
+    const { svg, alt } = construirMapa(datosMapa(idioma, { inv: { Explore: 1 } }))
+    expect(svg).toContain(idioma === 'es' ? '>1 SUBAGENTE<' : '>1 SUBAGENT<')
+    expect(alt).toContain(idioma === 'es' ? 'de 1 invocado;' : 'of 1 invoked;')
+  })
+}
 
 /** Una sesión corta con lo que cambia de texto: reglas, entrega, fallo y error de guardado. */
 const sesionCorta = async ($: Parameters<TestBody>[0], on: On) => {

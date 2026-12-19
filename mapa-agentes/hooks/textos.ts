@@ -4,6 +4,8 @@
 import type { Agente, Donde, OrigenModelo, Orquestador } from '../types'
 
 const dos = (n: number) => String(n).padStart(2, '0')
+/** "n palabra" concordada: singular solo con 1; con 0 o más de 1, plural. */
+const cuenta = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
 
 export const es = {
   titulo: 'Mapa de agentes',
@@ -29,7 +31,7 @@ export const es = {
   },
   boton: {
     verGenericos: 'ver solo genéricos e invocados',
-    verTodos: (n: number) => `ver los ${n} tipos de agente`,
+    verTodos: (n: number) => (n === 1 ? 'ver el único tipo de agente' : `ver los ${n} tipos de agente`),
   },
   /** el estado del orquestador tal como lo dice la versión de terminal */
   orqEstado: { espera: 'en espera', pensando: 'pensando', herramienta: 'herramienta' } satisfies Record<Orquestador['estado'], string>,
@@ -117,7 +119,7 @@ export const es = {
   mapa: {
     encabezado: 'CLAUDE CODE · MAPA DE AGENTES · ',
     orquesta: (modelo: string) => `${modelo} ORQUESTA`,
-    subagentes: (n: number) => `${n} SUBAGENTES`,
+    subagentes: (n: number) => cuenta(n, 'SUBAGENTE', 'SUBAGENTES'),
     leyenda: {
       fable: 'fable · a pedido',
       opus: 'opus · planifica',
@@ -159,10 +161,10 @@ export const es = {
     },
     disponibles: {
       titulo: (n: number) => `AGENTES DISPONIBLES · ${n}`,
-      invocaciones: (n: number) => `${n} invocaciones en la sesión`,
+      invocaciones: (n: number) => `${cuenta(n, 'invocación', 'invocaciones')} en la sesión`,
       ninguna: 'ninguna todavía',
       todos: '▲ mostrando todos los tipos',
-      algunos: (n: number) => `▼ genéricos e invocados · ${n} tipos en total`,
+      algunos: (n: number) => `▼ genéricos e invocados · ${cuenta(n, 'tipo', 'tipos')} en total`,
     },
     ejecucion: {
       titulo: (n: number) => `AGENTES EN EJECUCIÓN · ${n}`,
@@ -179,7 +181,8 @@ export const es = {
       entrego: 'entregó',
       fallo: 'falló',
       detuvo: 'se detuvo',
-      entrega: (tipo: string, como: string, s: number, modelo: string) => `${tipo} ${como} · ${s}s → ${modelo} revisa`,
+      /** sin "→ modelo revisa": no cabía, y el título y la caja del orquestador ya lo dicen */
+      entrega: (tipo: string, como: string, s: number) => `${tipo} ${como} · ${s}s`,
     },
     historial: {
       titulo: 'HISTORIAL · proyecto',
@@ -187,7 +190,7 @@ export const es = {
       sesiones: (n: number) => `sesiones ${n}`,
       llamadas: (n: number) => `llamadas (orq.) ${n}`,
       porSesion: (n: number) => `${n} por sesión`,
-      subagentes: (n: number, fallidos: number) => `subagentes ${n}${fallidos > 0 ? ` · ${fallidos} fallaron` : ''}`,
+      subagentes: (n: number, fallidos: number) => `subagentes ${n}${fallidos > 0 ? ` · ${cuenta(fallidos, 'falló', 'fallaron')}` : ''}`,
       masUsados: 'más usados',
       sinSubagentes: 'sin subagentes aún',
       desde: (f: string) => `desde ${f}`,
@@ -203,12 +206,12 @@ export const es = {
       contexto: 'contexto',
     },
     alt: (modelo: string, ahora: string, corriendo: number, invocados: number, llamadas: number, consultas: number) =>
-      `Mapa de agentes: ${modelo} orquesta, ${ahora}; ${corriendo} subagentes en ejecución de ${invocados} invocados; ${llamadas} llamadas a herramientas; advisor con ${consultas} consultas.`,
+      `Mapa de agentes: ${modelo} orquesta, ${ahora}; ${cuenta(corriendo, 'subagente', 'subagentes')} en ejecución de ${cuenta(invocados, 'invocado', 'invocados')}; ${cuenta(llamadas, 'llamada', 'llamadas')} a herramientas; advisor con ${cuenta(consultas, 'consulta', 'consultas')}.`,
   },
 
   // ---------------------------------------------------------------- terminal
   terminal: {
-    encabezado: (modelo: string, n: number) => `MAPA DE AGENTES · ${modelo} orquesta · ${n} subagentes`,
+    encabezado: (modelo: string, n: number) => `MAPA DE AGENTES · ${modelo} orquesta · ${cuenta(n, 'subagente', 'subagentes')}`,
     leyenda: { fable: '■ fable a pedido  ', opus: '■ opus planifica  ', sonnet: '■ sonnet programa  ', haiku: '■ haiku explora' },
     advisor: 'ADVISOR',
     consultas: (n: number) => `consultas ${n}`,
@@ -220,7 +223,7 @@ export const es = {
     herramientas: 'HERRAMIENTAS',
     llamadas: (n: number) => `llamadas ${n}`,
     disponibles: (n: number) => `DISPONIBLES · ${n}`,
-    invocaciones: (n: number) => `${n} invocaciones`,
+    invocaciones: (n: number) => cuenta(n, 'invocación', 'invocaciones'),
     enEjecucion: (n: number) => `EN EJECUCIÓN · ${n}`,
     trabajando: 'trabajando',
     espera: 'en espera',
@@ -230,9 +233,9 @@ export const es = {
     entrega: (hora: string, tipo: string, estado: string, s: number) =>
       `${hora} · ${tipo} ${estado === 'completed' ? 'entregó' : estado === 'failed' ? 'falló' : 'se detuvo'} · ${s}s`,
     historial: 'HISTORIAL DEL PROYECTO',
-    sesiones: (n: number) => `${n} sesiones`,
+    sesiones: (n: number) => cuenta(n, 'sesión', 'sesiones'),
     resumenHistorial: (llamadas: number, porSesion: number, subagentes: number, top: string) =>
-      `${llamadas} llamadas del orquestador · ${porSesion}/sesión · ${subagentes} subagentes · más usados: ${top}`,
+      `${cuenta(llamadas, 'llamada', 'llamadas')} del orquestador · ${porSesion}/sesión · ${cuenta(subagentes, 'subagente', 'subagentes')} · más usados: ${top}`,
     sinHistorial: 'sin historial aún: se guarda al terminar cada turno',
     pie: (corriendo: number, total: number, advisor: boolean, contexto: string) =>
       `subagentes [${corriendo}/${total}] · advisor [${advisor ? 'esperando' : 'sin uso'}] · contexto [${contexto}]`,
@@ -263,7 +266,7 @@ export const en: Textos = {
   },
   boton: {
     verGenericos: 'show only generic and invoked',
-    verTodos: (n: number) => `show all ${n} agent types`,
+    verTodos: (n: number) => (n === 1 ? 'show the only agent type' : `show all ${n} agent types`),
   },
   orqEstado: { espera: 'idle', pensando: 'thinking', herramienta: 'tool' },
   origen: { regla: 'rule', ajuste: 'assigned', pedido: 'requested', definido: 'defined', heredado: 'inherited', forzado: 'forced' },
@@ -329,7 +332,7 @@ export const en: Textos = {
   mapa: {
     encabezado: 'CLAUDE CODE · AGENT MAP · ',
     orquesta: (modelo: string) => `${modelo} ORCHESTRATES`,
-    subagentes: (n: number) => `${n} ${n === 1 ? 'SUBAGENT' : 'SUBAGENTS'}`,
+    subagentes: (n: number) => cuenta(n, 'SUBAGENT', 'SUBAGENTS'),
     leyenda: {
       fable: 'fable · on request',
       opus: 'opus · plans',
@@ -371,10 +374,10 @@ export const en: Textos = {
     },
     disponibles: {
       titulo: (n: number) => `AVAILABLE AGENTS · ${n}`,
-      invocaciones: (n: number) => `${n} ${n === 1 ? 'invocation' : 'invocations'} this session`,
+      invocaciones: (n: number) => `${cuenta(n, 'invocation', 'invocations')} this session`,
       ninguna: 'none yet',
       todos: '▲ showing all types',
-      algunos: (n: number) => `▼ generic and invoked · ${n} types in total`,
+      algunos: (n: number) => `▼ generic and invoked · ${cuenta(n, 'type', 'types')} in total`,
     },
     ejecucion: {
       titulo: (n: number) => `AGENTS RUNNING · ${n}`,
@@ -383,7 +386,7 @@ export const en: Textos = {
       ninguno: 'no subagent working right now',
       segundoPlano: ' · bg',
       usando: (h: string) => `using ${h}`,
-      herramientas: (n: number) => `${n} tools`,
+      herramientas: (n: number) => cuenta(n, 'tool', 'tools'),
     },
     vuelta: {
       titulo: 'back to the orchestrator',
@@ -391,7 +394,7 @@ export const en: Textos = {
       entrego: 'delivered',
       fallo: 'failed',
       detuvo: 'stopped',
-      entrega: (tipo: string, como: string, s: number, modelo: string) => `${tipo} ${como} · ${s}s → ${modelo} reviews`,
+      entrega: (tipo: string, como: string, s: number) => `${tipo} ${como} · ${s}s`,
     },
     historial: {
       titulo: 'HISTORY · project',
@@ -415,11 +418,11 @@ export const en: Textos = {
       contexto: 'context',
     },
     alt: (modelo: string, ahora: string, corriendo: number, invocados: number, llamadas: number, consultas: number) =>
-      `Agent map: ${modelo} orchestrates, ${ahora}; ${corriendo} subagents running of ${invocados} invoked; ${llamadas} tool calls; advisor with ${consultas} consultations.`,
+      `Agent map: ${modelo} orchestrates, ${ahora}; ${cuenta(corriendo, 'subagent', 'subagents')} running of ${invocados} invoked; ${cuenta(llamadas, 'tool call', 'tool calls')}; advisor with ${cuenta(consultas, 'consultation', 'consultations')}.`,
   },
 
   terminal: {
-    encabezado: (modelo: string, n: number) => `AGENT MAP · ${modelo} orchestrates · ${n} ${n === 1 ? 'subagent' : 'subagents'}`,
+    encabezado: (modelo: string, n: number) => `AGENT MAP · ${modelo} orchestrates · ${cuenta(n, 'subagent', 'subagents')}`,
     leyenda: { fable: '■ fable on request  ', opus: '■ opus plans  ', sonnet: '■ sonnet codes  ', haiku: '■ haiku explores' },
     advisor: 'ADVISOR',
     consultas: (n: number) => `consultations ${n}`,
@@ -431,19 +434,19 @@ export const en: Textos = {
     herramientas: 'TOOLS',
     llamadas: (n: number) => `calls ${n}`,
     disponibles: (n: number) => `AVAILABLE · ${n}`,
-    invocaciones: (n: number) => `${n} ${n === 1 ? 'invocation' : 'invocations'}`,
+    invocaciones: (n: number) => cuenta(n, 'invocation', 'invocations'),
     enEjecucion: (n: number) => `RUNNING · ${n}`,
     trabajando: 'working',
     espera: 'idle',
-    tarjetaViva: (t: string, h: string, n: number) => ` · ${t} · ${h || 'working'} · ${n} tools`,
+    tarjetaViva: (t: string, h: string, n: number) => ` · ${t} · ${h || 'working'} · ${cuenta(n, 'tool', 'tools')}`,
     vuelta: 'BACK TO THE ORCHESTRATOR',
     sinEntregas: 'no deliveries yet',
     entrega: (hora: string, tipo: string, estado: string, s: number) =>
       `${hora} · ${tipo} ${estado === 'completed' ? 'delivered' : estado === 'failed' ? 'failed' : 'stopped'} · ${s}s`,
     historial: 'PROJECT HISTORY',
-    sesiones: (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`,
+    sesiones: (n: number) => cuenta(n, 'session', 'sessions'),
     resumenHistorial: (llamadas: number, porSesion: number, subagentes: number, top: string) =>
-      `${llamadas} orchestrator calls · ${porSesion}/session · ${subagentes} subagents · most used: ${top}`,
+      `${cuenta(llamadas, 'orchestrator call', 'orchestrator calls')} · ${porSesion}/session · ${cuenta(subagentes, 'subagent', 'subagents')} · most used: ${top}`,
     sinHistorial: 'no history yet: saved at the end of each turn',
     pie: (corriendo: number, total: number, advisor: boolean, contexto: string) =>
       `subagents [${corriendo}/${total}] · advisor [${advisor ? 'waiting' : 'unused'}] · context [${contexto}]`,

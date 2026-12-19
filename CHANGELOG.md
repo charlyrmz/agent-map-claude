@@ -4,6 +4,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); l
 siguen [SemVer](https://semver.org/lang/es/). Mientras el mod esté en 0.x, una versión menor
 puede cambiar su comportamiento.
 
+## [0.3.1] - 2026-12-19
+
+### Corregido
+
+- Los textos con un número concuerdan en singular y plural en los dos idiomas: "1 SUBAGENTE",
+  "1 invocación", "1 falló", "1 tool", también en el texto alternativo del mapa y en la
+  versión de terminal.
+- La entrega en "de vuelta al orquestador" ya no se corta: dice qué agente entregó, cómo y en cuánto
+  ("Explore entregó · 16s"), sin "→ Opus 5.5 revisa", que no cabía. Si el tipo de agente es
+  muy largo, se recorta el tipo y no el estado ni la duración.
+
 ## [0.3.0] - 2026-12-15
 
 ### Agregado
@@ -112,6 +123,7 @@ puede cambiar su comportamiento.
   entregas y el registro de la sesión; reglas de modelo por tipo de agente (Opus planifica,
   Sonnet programa, Haiku explora).
 
+[0.3.1]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.3.1
 [0.3.0]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.3.0
 [0.2.4]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.4
 [0.2.3]: https://github.com/charlyrmz/agent-map-claude/releases/tag/mapa-agentes--v0.2.3

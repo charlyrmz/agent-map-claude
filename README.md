@@ -501,8 +501,6 @@ tipos puesto a propósito en una copia del repo:
 - Probar Opus con Fable como advisor y medir cuánto cuesta cada consulta.
 - Distinguir las consultas al advisor que fallaron: hoy el motor no le pasa el resultado al
   hook (`serverToolUses` trae nombre, entrada y horas), así que una con error también cuenta.
-- Concordar los plurales del español (hoy se lee "1 SUBAGENTES"); en la 0.3.0 no se tocaron
-  para que el mapa en español quedara idéntico al de la 0.2.4.
 
 ## Cómo se construyó
 
