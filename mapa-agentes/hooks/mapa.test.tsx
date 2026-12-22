@@ -6,7 +6,7 @@ import type { Agente, Orquestador, ResumenEjecucion } from '../types'
 import { agregar, claveEjecucion, clavesDe, empaquetar, leerEjecucion, leerV1, normalizarRuta, partesDeClave, proyectoDeGit, sobrantes } from './historial'
 import { COLOR, construirMapa, contexto, lineaRegistro, renglones, transcurrido } from './mapa-svg'
 import type { DatosMapa } from './mapa-svg'
-import { familiaDeModelo, familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig } from './reglas'
+import { familiaDeModelo, familiaDeRegla, familiaNoRespetada, familiaPrevista, leerConfig, modeloCorto } from './reglas'
 import { TEXTOS, idiomaDeTexto, resolverIdioma } from './textos'
 
 const PANE = {
@@ -1016,6 +1016,31 @@ const datosMapa = (idioma: 'es' | 'en', extra: Partial<DatosMapa> = {}): DatosMa
   adv: { consultas: 0, ultima: null, pedidaPor: null, turnoConsulta: null },
   t: TEXTOS[idioma],
   ...extra,
+})
+
+// El nombre sale del ID y las reglas van por familia: una versión nueva no debe pedir cambios.
+prueba('los modelos 5.6 se nombran, se reconocen y se dibujan sin tocar el código', () => {
+  expect(modeloCorto('claude-opus-5-6')).toBe('Opus 5.6')
+  expect(modeloCorto('claude-opus-5-6[1m]')).toBe('Opus 5.6')
+  expect(modeloCorto('claude-sonnet-5-6')).toBe('Sonnet 5.6')
+  expect(familiaDeModelo('claude-opus-5-6[1m]')).toBe('opus')
+  expect(familiaDeModelo('claude-sonnet-5-6')).toBe('sonnet')
+  // cambiar de versión dentro de la familia respeta la regla; cambiar de familia, no
+  expect(familiaNoRespetada('claude-opus-5-5', 'claude-opus-5-6')).toBe(false)
+  expect(familiaNoRespetada('sonnet', 'claude-opus-5-6')).toBe(true)
+
+  const base = datosMapa('es')
+  const { svg, alt } = construirMapa({
+    ...base,
+    o: { ...base.o, model: 'claude-opus-5-6' },
+    ags: [{
+      id: 'a', tipo: 'implementer', descripcion: 'programar', model: 'claude-sonnet-5-6', origen: 'regla',
+      estado: 'completed', inicio: 0, fin: 1000, herramientas: 1, ultimaHerramienta: '', segundoPlano: false,
+    }],
+  })
+  expect(svg).toContain(`<tspan fill="${COLOR.opus}">OPUS 5.6 ORQUESTA</tspan>`)
+  expect(svg).toMatch(new RegExp(`fill="${COLOR.sonnet}"[^>]*>Sonnet 5\\.6<`))
+  expect(alt).toContain('Opus 5.6 orquesta')
 })
 
 /** El renglón bajo "de vuelta al orquestador" (el texto de 10 px que sigue a su título). */
